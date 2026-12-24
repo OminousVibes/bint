@@ -4,6 +4,7 @@
 [tools]
 "github:lune-org/lune" = "0.11.2"
 "github:rojo-rbx/rojo" = "7.8.1"
+"github:JohnnyMorganz/luau-lsp" = "1.71.0"
 
 [settings]
 # Put the versions pinned above ahead of other installs on PATH.
@@ -12,3 +13,10 @@ activate_aggressive = true
 [tasks.test]
 description = "Run the test suite (extra args are passed through, e.g. --tag fast)"
 run = "lune run libs/specs"
+
+[tasks.lint]
+description = "Lint the TypeScript declarations and type-check Luau sources"
+run = [
+  "npm run lint",
+  "luau-lsp analyze --platform=standard --ignore='bench/base/**' src libs tests bench",
+]
