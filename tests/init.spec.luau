@@ -11,6 +11,14 @@ return function(t)
 	local algorithms = internals.algorithms
 	local helpers = internals.helpers
 	local BASE = 2 ^ 24
+
+	-- Default crossover points (limbs), so size-based tests follow retunes.
+	local DEFAULTS = tuning.get_thresholds()
+	local KARATSUBA = DEFAULTS.karatsuba_thr
+	local TOOM3 = DEFAULTS.toom3_thr
+	local SQRT_KARATSUBA = DEFAULTS.sqrt_kar_thr
+	local BURNIKEL_OFF = DEFAULTS.burnikel_off
+
 	local TAG_FAST = {"fast", "full", "stress"}
 	local TAG_FULL = {"full", "stress"}
 	local TAG_STRESS = {"stress"}
@@ -183,6 +191,15 @@ return function(t)
 
 	local function expect_limbs_equal(actual, expected)
 		expect(canonical_limbs(actual)).to.equal(canonical_limbs(expected))
+	end
+
+	-- Apply the default thresholds with some fields overridden.
+	local function override_thresholds(overrides)
+		local config = table.clone(DEFAULTS)
+		for key, value in overrides do
+			config[key] = value
+		end
+		tuning.set_thresholds(config)
 	end
 
 	describe("bint comprehensive", function()
@@ -898,10 +915,10 @@ return function(t)
 				expect_trunc_remainder_range(rt, a, b)
 			end)
 
-			it("division boundary: diff=40 and diff=41 should both be correct", function()
+			it("division boundary: size gaps at and just past burnikel_off should both be correct", function()
 				local b = make_big(300, 191, 1)
-				local a_knuth = make_big(340, 211, -1)   -- diff=40
-				local a_burnikel = make_big(341, 223, -1) -- diff=41
+				local a_knuth = make_big(300 + BURNIKEL_OFF, 211, -1)
+				local a_burnikel = make_big(300 + BURNIKEL_OFF + 1, 223, -1)
 
 				local qk, rk = core.divmod(a_knuth, b)
 				expect(S(qk * b + rk)).to.equal(S(a_knuth))
@@ -938,7 +955,7 @@ return function(t)
 			end)
 
 			it("sqrt path: newton-sized values should satisfy isqrt inequalities", function()
-				local n = make_big(31, 239, 1)
+				local n = make_big(SQRT_KARATSUBA - 1, 239, 1)
 				local s = core.sqrt(n)
 				local one = bint.one()
 				expect(core.le(s * s, n)).to.equal(true)
@@ -985,14 +1002,7 @@ return function(t)
 				expect(updated.burnikel_off).to.equal(12)
 
 				tuning.reset_thresholds()
-				local reset = tuning.get_thresholds()
-				expect(reset.mul_split_thr).to.equal(33)
-				expect(reset.karatsuba_thr).to.equal(44)
-				expect(reset.toom3_thr).to.equal(145)
-				expect(reset.sqrt_kar_thr).to.equal(4)
-				expect(reset.burnikel_dispatch_thr).to.equal(98)
-				expect(reset.burnikel_leaf_thr).to.equal(98)
-				expect(reset.burnikel_off).to.equal(59)
+				expect(tuning.get_thresholds()).to.equal(defaults)
 			end)
 
 			it("threshold setter accepts positive infinity where it cleanly disables a dispatch tier", function()
@@ -1200,81 +1210,33 @@ return function(t)
 				local a = make_big(6, 281, 1)
 				local b = make_big(6, 307, -1)
 
-				tuning.set_thresholds({
-					mul_split_thr = 2,
-					karatsuba_thr = 2,
-					toom3_thr = 100,
-					sqrt_kar_thr = 4,
-					burnikel_dispatch_thr = 98,
-					burnikel_leaf_thr = 98,
-					burnikel_off = 59,
-				})
+				override_thresholds({ mul_split_thr = 2, karatsuba_thr = 2, toom3_thr = 100 })
 				expect(S(core.mul(a, b))).to.equal(S(algorithms.mul_karatsuba(a, b)))
 
-				tuning.set_thresholds({
-					mul_split_thr = 2,
-					karatsuba_thr = 2,
-					toom3_thr = 3,
-					sqrt_kar_thr = 4,
-					burnikel_dispatch_thr = 98,
-					burnikel_leaf_thr = 98,
-					burnikel_off = 59,
-				})
+				override_thresholds({ mul_split_thr = 2, karatsuba_thr = 2, toom3_thr = 3 })
 				expect(S(core.mul(a, b))).to.equal(S(algorithms.mul_toom3(a, b)))
 			end)
 
 			it("division and sqrt tuning can redirect core dispatch", function()
 				local a = make_big(140, 331, 1)
 				local b = make_big(100, 347, 1)
-				tuning.set_thresholds({
-					mul_split_thr = 33,
-					karatsuba_thr = 44,
-					toom3_thr = 145,
-					sqrt_kar_thr = 4,
-					burnikel_dispatch_thr = 2,
-					burnikel_leaf_thr = 98,
-					burnikel_off = 0,
-				})
+				override_thresholds({ burnikel_dispatch_thr = 2, burnikel_off = 0 })
 				local qCore, rCore = core.divmod(a, b)
 				local qBz, rBz = algorithms.div_burnikel(a, b)
 				expect(S(qCore)).to.equal(S(qBz))
 				expect(S(rCore)).to.equal(S(rBz))
 
 				local n = make_big(6, 389, 1)
-				tuning.set_thresholds({
-					mul_split_thr = 33,
-					karatsuba_thr = 44,
-					toom3_thr = 145,
-					sqrt_kar_thr = 100,
-					burnikel_dispatch_thr = 98,
-					burnikel_leaf_thr = 98,
-					burnikel_off = 59,
-				})
+				override_thresholds({ sqrt_kar_thr = 100 })
 				expect(S(core.sqrt(n))).to.equal(S(algorithms.sqrt_newton(n)))
-				tuning.set_thresholds({
-					mul_split_thr = 33,
-					karatsuba_thr = 44,
-					toom3_thr = 145,
-					sqrt_kar_thr = 3,
-					burnikel_dispatch_thr = 98,
-					burnikel_leaf_thr = 98,
-					burnikel_off = 59,
-				})
+				override_thresholds({ sqrt_kar_thr = 3 })
 				expect(S(core.sqrt(n))).to.equal(S(algorithms.sqrt_karatsuba(n)))
 			end)
 
 			it("burnikel dispatch and leaf thresholds are independent", function()
 				local a = make_big(140, 331, 1)
 				local b = make_big(100, 347, 1)
-				tuning.set_thresholds({
-					mul_split_thr = 33,
-					karatsuba_thr = 44,
-					toom3_thr = 145,
-					sqrt_kar_thr = 4,
-					burnikel_dispatch_thr = math.huge,
-					burnikel_leaf_thr = 2,
-					burnikel_off = 0,
-				})
+				override_thresholds({ burnikel_dispatch_thr = math.huge, burnikel_leaf_thr = 2, burnikel_off = 0 })
 
 				local qCore, rCore = core.divmod(a, b)
 				local qKnuth, rKnuth = algorithms.div_knuth(a, b)
@@ -1371,7 +1333,7 @@ return function(t)
 		end)
 
 		--## Large-number invariants
-		-- Randomised arithmetic, division, and algebraic identities at ~12-limb and ~100-limb scale.
+		-- Randomised arithmetic, division, and algebraic identities at ~12-limb and Toom-3 scale.
 		describe.tags(TAG_FULL, "large-number invariants", function()
 			it("randomized invariants should hold for large values (~12-limb)", function()
 				for _ = 1, 90 do
@@ -1397,14 +1359,14 @@ return function(t)
 				end
 			end)
 
-			it("randomized invariants should hold for toom3-scale values (~100 limbs)", function()
+			it("randomized invariants should hold for toom3-scale values", function()
 				for i = 1, 40 do
 					local signA = (i % 2 == 0) and 1 or -1
 					local signB = (i % 3 == 0) and -1 or 1
 					local signC = (i % 5 == 0) and -1 or 1
-					local a = make_big(95 + i % 30, i * 233 + 1, signA)
-					local b = make_big(90 + i % 30, i * 239 + 3, signB)
-					local c = make_big(92 + i % 30, i * 241 + 7, signC)
+					local a = make_big(TOOM3 + 5 + i % 30, i * 233 + 1, signA)
+					local b = make_big(TOOM3 + i % 30, i * 239 + 3, signB)
+					local c = make_big(TOOM3 + 2 + i % 30, i * 241 + 7, signC)
 
 					expect(S(core.sub(core.add(a, b), b))).to.equal(S(a))
 					expect(S(core.add(core.sub(a, b), b))).to.equal(S(a))
@@ -1424,10 +1386,10 @@ return function(t)
 		end)
 
 		--## Multiplication coverage
-		-- Every algorithm tier and sign combo; Toom-3 bugs only surface at 90+ limbs with mixed signs.
+		-- Every algorithm tier and sign combo; Toom-3 bugs only surface above its threshold with mixed signs.
 		describe.tags(TAG_FULL, "mul coverage: all tiers and sign combos", function()
-			it("basecase: all sizes 1–44 with sign variation match naive", function()
-				for len = 1, 44 do
+			it("schoolbook: all sizes below karatsuba with sign variation match naive", function()
+				for len = 1, KARATSUBA - 1 do
 					local signA = (len % 2 == 0) and -1 or 1
 					local signB = (len % 3 == 0) and -1 or 1
 					local a = make_big(len, len * 31 + 1, signA)
@@ -1436,9 +1398,9 @@ return function(t)
 				end
 			end)
 
-			it("karatsuba: representative sizes 45–89, all four sign combos, match naive", function()
+			it("karatsuba: representative sizes, all four sign combos, match naive", function()
 				local signs = {{1,1},{1,-1},{-1,1},{-1,-1}}
-				for _, len in ipairs({45, 53, 63, 75, 89}) do
+				for _, len in ipairs({KARATSUBA, 45, 53, 63, 75, 89, TOOM3 - 1}) do
 					for si, sg in ipairs(signs) do
 						local a = make_big(len, si * 53 + len, sg[1])
 						local b = make_big(len, si * 59 + len + 3, sg[2])
@@ -1447,9 +1409,9 @@ return function(t)
 				end
 			end)
 
-			it("toom3: representative sizes 90–150, all four sign combos, match naive", function()
+			it("toom3: representative sizes, all four sign combos, match naive", function()
 				local signs = {{1,1},{1,-1},{-1,1},{-1,-1}}
-				for _, len in ipairs({90, 97, 110, 130, 150}) do
+				for _, len in ipairs({TOOM3, TOOM3 + 7, TOOM3 + 20, TOOM3 + 40, TOOM3 + 60}) do
 					for si, sg in ipairs(signs) do
 						local a = make_big(len, si * 61 + len, sg[1])
 						local b = make_big(len, si * 67 + len + 5, sg[2])
@@ -1459,7 +1421,14 @@ return function(t)
 			end)
 
 			it("cross-tier: asymmetric size pairs spanning boundaries, all sign combos, match naive", function()
-				local pairs_list = {{44, 90}, {45, 90}, {46, 91}, {89, 90}, {60, 120}, {44, 130}}
+				local pairs_list = {
+					{KARATSUBA - 1, KARATSUBA},
+					{KARATSUBA - 1, TOOM3},
+					{KARATSUBA, TOOM3},
+					{KARATSUBA + 1, TOOM3 + 1},
+					{TOOM3 - 1, TOOM3},
+					{60, 120},
+				}
 				local signs = {{1,1},{1,-1},{-1,1},{-1,-1}}
 				for i, pr in ipairs(pairs_list) do
 					for _, sg in ipairs(signs) do
@@ -1472,8 +1441,8 @@ return function(t)
 
 			it("toom3: 50 random size and sign combinations match naive", function()
 				for i = 1, 50 do
-					local lenA = 90 + i % 61
-					local lenB = 90 + (i * 7) % 61
+					local lenA = TOOM3 + i % 61
+					local lenB = TOOM3 + (i * 7) % 61
 					local signA = (i % 2 == 0) and 1 or -1
 					local signB = (i % 3 == 0) and 1 or -1
 					local a = make_big(lenA, i * 79 + 1, signA)
@@ -1482,9 +1451,9 @@ return function(t)
 				end
 			end)
 
-			it("exact threshold boundaries (44/45 and 89/90 limbs), all sign combos, match naive", function()
+			it("exact karatsuba and toom3 threshold boundaries, all sign combos, match naive", function()
 				local signs = {{1,1},{1,-1},{-1,1},{-1,-1}}
-				for _, len in ipairs({44, 45, 46, 89, 90, 91}) do
+				for _, len in ipairs({KARATSUBA - 1, KARATSUBA, KARATSUBA + 1, TOOM3 - 1, TOOM3, TOOM3 + 1}) do
 					for si, sg in ipairs(signs) do
 						local a = make_big(len, si * 197 + len, sg[1])
 						local b = make_big(len, si * 199 + len + 7, sg[2])
@@ -1497,7 +1466,7 @@ return function(t)
 		--## Algebraic laws at scale
 		describe.tags(TAG_FULL, "algebraic laws at scale", function()
 			it("commutativity a*b = b*a at karatsuba, toom3, and mixed sizes", function()
-				for _, len in ipairs({45, 70, 90, 120}) do
+				for _, len in ipairs({KARATSUBA, 70, TOOM3, TOOM3 + 30}) do
 					for _, sign in ipairs({1, -1}) do
 						local a = make_big(len, len * 97 + 1, sign)
 						local b = make_big(len, len * 101 + 3, -sign)
@@ -1517,9 +1486,9 @@ return function(t)
 
 			it("distributivity a*(b+c) = a*b + a*c at toom3 size", function()
 				for i = 1, 10 do
-					local a = make_big(90 + i, i * 113, (i % 2 == 0) and -1 or 1)
-					local b = make_big(90 + i, i * 127, 1)
-					local c = make_big(90 + i, i * 131, -1)
+					local a = make_big(TOOM3 + i, i * 113, (i % 2 == 0) and -1 or 1)
+					local b = make_big(TOOM3 + i, i * 127, 1)
+					local c = make_big(TOOM3 + i, i * 131, -1)
 					local lhs = core.mul(a, core.add(b, c))
 					local rhs = core.add(core.mul(a, b), core.mul(a, c))
 					expect(S(lhs)).to.equal(S(rhs))
@@ -1530,15 +1499,15 @@ return function(t)
 				for i = 1, 12 do
 					local signA = (i % 2 == 0) and -1 or 1
 					local signB = (i % 3 == 0) and -1 or 1
-					local a = make_big(90 + i, i * 137, signA)
-					local b = make_big(95 + i, i * 139, signB)
+					local a = make_big(TOOM3 + i, i * 137, signA)
+					local b = make_big(TOOM3 + 5 + i, i * 139, signB)
 					expect(S(core.sub(core.add(a, b), b))).to.equal(S(a))
 					expect(S(core.add(core.sub(a, b), b))).to.equal(S(a))
 				end
 			end)
 
 			it("a*a = a^2 for large values at each algorithm tier", function()
-				for _, len in ipairs({44, 45, 89, 90, 120}) do
+				for _, len in ipairs({KARATSUBA - 1, KARATSUBA, TOOM3 - 1, TOOM3, TOOM3 + 30}) do
 					for _, sign in ipairs({1, -1}) do
 						local a = make_big(len, len * 149 + 1, sign)
 						local via_mul = core.mul(a, a)
@@ -1662,7 +1631,7 @@ return function(t)
 				for i = 1, 15 do
 					local signA = (i % 2 == 0) and 1 or -1
 					local signB = (i % 3 == 0) and -1 or 1
-					local a = make_big(300 + i * 3, i * 173 + 1, signA)
+					local a = make_big(300 + BURNIKEL_OFF + i * 3, i * 173 + 1, signA)
 					local b = make_big(300, i * 179 + 3, signB)
 					local qf, rf = core.divmod(a, b)
 					expect(S(core.add(core.mul(qf, b), rf))).to.equal(S(a))
@@ -1776,9 +1745,9 @@ return function(t)
 				end
 			end)
 
-			it("isqrt inequalities hold across newton/karatsuba sqrt threshold (limb counts 28–40)", function()
+			it("isqrt inequalities hold across newton/karatsuba sqrt threshold", function()
 				local one = bint.one()
-				for len = 28, 40 do
+				for len = 1, SQRT_KARATSUBA + 8 do
 					local n = make_big(len, len * 193 + 11, 1)
 					local s = core.sqrt(n)
 					expect(core.le(core.mul(s, s), n)).to.equal(true)
@@ -2107,9 +2076,9 @@ return function(t)
 			end)
 		end)
 
-		--## Instance methods, __len, to_be trim, and multiplication boundary
-		-- Covers :le(), :clone(), :to_string(base), :tdiv()/:tmod(), __len at BASE edges, to_be trim, and the current Karatsuba/Toom-3 limb boundary.
-		describe.tags(TAG_FULL, "instance methods, __len, to_be trim, and toom3 boundary", function()
+		--## Instance methods, __len, and to_be trim
+		-- Covers :le(), :clone(), :to_string(base), :tdiv()/:tmod(), __len at BASE edges, and to_be trim.
+		describe.tags(TAG_FULL, "instance methods, __len, and to_be trim", function()
 			it("a:le(b) should return correct comparisons with coercion", function()
 				local a = bint("10")
 				expect(a:le(10)).to.equal(true)
@@ -2188,18 +2157,6 @@ return function(t)
 				expect(bint.to_be(bint.zero(), true)).to.equal("")
 				expect(S(bint.from_be(bint.to_be(bint("255"), true)))).to.equal("255")
 			end)
-
-			it("mul: karatsuba/toom3 threshold boundary and neighbors match naive", function()
-				local signs = {{1,1},{1,-1},{-1,1},{-1,-1}}
-				local toom3Threshold = tuning.get_thresholds().toom3_thr
-				for _, len in ipairs({toom3Threshold - 1, toom3Threshold, toom3Threshold + 1}) do
-					for si, sg in ipairs(signs) do
-						local a = make_big(len, si * 307 + len, sg[1])
-						local b = make_big(len, si * 311 + len + 9, sg[2])
-						expect(S(core.mul(a, b))).to.equal(S(naive_mul(a, b)))
-					end
-				end
-			end)
 		end)
 
 		--## internals.algorithms: correctness at arbitrary sizes
@@ -2221,10 +2178,7 @@ return function(t)
 			end)
 
 			it("mul_karatsuba matches naive_mul at all sizes including below the current Karatsuba threshold", function()
-				local thresholds = tuning.get_thresholds()
-				local karatsubaThreshold = thresholds.karatsuba_thr
-				local toom3Threshold = thresholds.toom3_thr
-				for _, len in ipairs({1, 10, karatsubaThreshold, karatsubaThreshold + 1, 89, toom3Threshold - 1}) do
+				for _, len in ipairs({1, 10, KARATSUBA, KARATSUBA + 1, 89, TOOM3 - 1}) do
 					for si, sg in ipairs(signs) do
 						local a = make_big(len, si * 41 + len, sg[1])
 						local b = make_big(len, si * 43 + len + 3, sg[2])
@@ -2235,10 +2189,7 @@ return function(t)
 
 			it("mul_toom3 matches naive_mul at all sizes including below the current Toom-3 threshold and size 1", function()
 				-- Size 1 is a degenerate k=0 case; valid regression target.
-				local thresholds = tuning.get_thresholds()
-				local karatsubaThreshold = thresholds.karatsuba_thr
-				local toom3Threshold = thresholds.toom3_thr
-				for _, len in ipairs({1, karatsubaThreshold, 89, toom3Threshold - 1, toom3Threshold, toom3Threshold + 5}) do
+				for _, len in ipairs({1, KARATSUBA, 89, TOOM3 - 1, TOOM3, TOOM3 + 5}) do
 					for si, sg in ipairs(signs) do
 						local a = make_big(len, si * 47 + len, sg[1])
 						local b = make_big(len, si * 53 + len + 7, sg[2])
@@ -2248,11 +2199,8 @@ return function(t)
 			end)
 
 			it("mul_karatsuba and mul_toom3 match core.mul at their in-range sizes", function()
-				local thresholds = tuning.get_thresholds()
-				local karatsubaThreshold = thresholds.karatsuba_thr
-				local toom3Threshold = thresholds.toom3_thr
 				-- Karatsuba range: both >= karatsuba threshold and both < toom3 threshold.
-				for _, len in ipairs({karatsubaThreshold + 1, 63, toom3Threshold - 1}) do
+				for _, len in ipairs({KARATSUBA + 1, 63, TOOM3 - 1}) do
 					for si, sg in ipairs(signs) do
 						local a = make_big(len, si * 59 + len, sg[1])
 						local b = make_big(len, si * 61 + len + 1, sg[2])
@@ -2260,7 +2208,7 @@ return function(t)
 					end
 				end
 				-- Toom-3 range: both >= the current Toom-3 threshold.
-				for _, len in ipairs({toom3Threshold, toom3Threshold + 16, toom3Threshold + 36}) do
+				for _, len in ipairs({TOOM3, TOOM3 + 16, TOOM3 + 36}) do
 					for si, sg in ipairs(signs) do
 						local a = make_big(len, si * 67 + len, sg[1])
 						local b = make_big(len, si * 71 + len + 3, sg[2])
@@ -2290,7 +2238,7 @@ return function(t)
 					local a = bint.from_limbs(limbs, 1)
 					local expected = S(naive_mul(a, a))
 					expect(S(core.mul(a, a))).to.equal(expected)
-					if n < tuning.get_thresholds().toom3_thr then
+					if n < TOOM3 then
 						expect(S(algorithms.mul_karatsuba(a, a))).to.equal(expected)
 					else
 						expect(S(algorithms.mul_toom3(a, a))).to.equal(expected)
@@ -2555,7 +2503,7 @@ return function(t)
 				local signs = {{1,1},{1,-1},{-1,1},{-1,-1}}
 
 				-- Threshold-heavy exact anchors against independent schoolbook oracle.
-				for _, len in ipairs({44, 45, 89, 90, 123, 124, 150}) do
+				for _, len in ipairs({KARATSUBA - 1, KARATSUBA, KARATSUBA + 1, 89, TOOM3 - 1, TOOM3, TOOM3 + 1, 150}) do
 					for si, sg in ipairs(signs) do
 						local a = make_big(len, 401 + len * 3 + si, sg[1])
 						local b = make_big(len, 457 + len * 5 + si, sg[2])
@@ -2569,8 +2517,8 @@ return function(t)
 
 				-- Larger Toom-3-scale differential corpus (exact via Karatsuba oracle + core dispatch cross-check).
 				for i = 1, 24 do
-					local lenA = 124 + (i * 13) % 220
-					local lenB = 124 + (i * 17) % 220
+					local lenA = TOOM3 + (i * 13) % 220
+					local lenB = TOOM3 + (i * 17) % 220
 					local signA = (i % 2 == 0) and 1 or -1
 					local signB = (i % 3 == 0) and -1 or 1
 					local a = make_big(lenA, 503 + i * 23, signA)
