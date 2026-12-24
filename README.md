@@ -1,5 +1,7 @@
 # bint
 
+[![CI](https://github.com/OminousVibes/bint/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/OminousVibes/bint/actions/workflows/ci.yml)
+
 Arbitrary-precision signed integer library for Luau.
 
 `bint` stores integers as little-endian base-`2^24` limbs, so values can grow without fixed-width overflow. It supports idiomatic operators (`+`, `-`, `*`, `//`, `%`, `^`, comparisons), plus a lower-level `core` API with mutating and non-mutating functions.
@@ -144,6 +146,175 @@ lune run libs/specs --list-tags           # show available tags and counts
 lune run bench/setup       # download the other libraries at pinned commits
 lune run bench/cmp.luau    # run the comparison
 ```
+
+### Results
+
+| Operation | Input | bint | helloGMP | AptInt | BigNum |
+|---|---|---:|---:|---:|---:|
+| Add | two 1,024-digit numbers | **1.25 µs** | 1.96 µs | 1.34 µs | 7.79 µs |
+| Subtract | two 1,024-digit numbers | **1.19 µs** | 4.18 µs | 1.39 µs | 9.74 µs |
+| Multiply | two 1,024-digit numbers | **67.4 µs** | 127 µs | 74.1 µs | 740 µs |
+| Divide | 1,024 digits ÷ 256 digits | 55.8 µs | **47.7 µs** | 59.8 µs | 52.3 ms |
+| Power | 1,024 digits, to the 10th power | **2.01 ms** | 7.38 ms | 4.14 ms | 34.7 ms |
+| Integer square root | 1,024 digits | **219 µs** | 6.71 ms | **217 µs** | – |
+| Parse decimal | 1,024 digits | 72.7 µs | **12.6 µs** | 71.8 µs | – |
+| Format decimal | 1,024 digits | 71.9 µs | **15.5 µs** | 73.6 µs | 111 ms |
+| Write bytes | 1,024 digits (about 425 bytes) | **1.31 µs** | 1.67 ms | – | – |
+| Read bytes | about 425 bytes (1,024 digits) | **331 ns** | 45.8 µs | – | – |
+| Scientific notation | 1,024 digits | **87.2 ns** | 15.7 µs | – | 112 ms |
+
+Lower is better. **Bold** marks the fastest library, or several when they are too close to separate: within 5%, or the winner changed between runs. A dash means the benchmark does not cover that case.
+
+Average of two runs at commit `beb84b4` on an Apple M4 with Lune 0.11.2 and native code generation. Expect different numbers on other devices, in Roblox, and in interpreted code.
+
+- helloGMP stores numbers in base 10^7, so decimal text needs almost no conversion. Its byte results use its general base converter.
+- AptInt failed 6 of the 20 correctness checks in `bench/cmp.luau`: all four integer square roots, one large multiplication and one power. Its times for those operations may include wrong results.
+- BigNum has a fixed width, so the benchmark widens it to fit. It is left out of sizes where a single call takes too long.
+
+<details>
+<summary>Results for every size, from 1 to 32,768 digits</summary>
+
+A 1,024-digit number is about 3,400 bits, or 142 limbs in bint.
+
+#### Add
+
+| Digits in each number | bint | helloGMP | AptInt | BigNum |
+|---:|---:|---:|---:|---:|
+| 1 | **157 ns** | 223 ns | **157 ns** | 1.24 µs |
+| 16 | **189 ns** | 329 ns | **189 ns** | 1.24 µs |
+| 64 | **268 ns** | 490 ns | **264 ns** | 1.19 µs |
+| 256 | **412 ns** | 879 ns | 450 ns | 2.07 µs |
+| 1,024 | **1.25 µs** | 1.96 µs | 1.34 µs | 7.79 µs |
+| 4,096 | **3.73 µs** | 5.93 µs | 4.65 µs | 33.6 µs |
+| 16,384 | **26.1 µs** | **24.2 µs** | 30.4 µs | 137 µs |
+| 32,768 | 55.2 µs | **47.1 µs** | 61.4 µs | 284 µs |
+
+#### Subtract
+
+| Digits in each number | bint | helloGMP | AptInt | BigNum |
+|---:|---:|---:|---:|---:|
+| 1 | **181 ns** | 464 ns | 216 ns | 1.91 µs |
+| 16 | **206 ns** | 692 ns | 257 ns | 1.92 µs |
+| 64 | **288 ns** | 1.04 µs | 330 ns | 1.83 µs |
+| 256 | **476 ns** | 1.75 µs | **460 ns** | 2.77 µs |
+| 1,024 | **1.19 µs** | 4.18 µs | 1.39 µs | 9.74 µs |
+| 4,096 | **4.67 µs** | 14.3 µs | 5.33 µs | 39.6 µs |
+| 16,384 | **28.7 µs** | 51.7 µs | **29.6 µs** | 158 µs |
+| 32,768 | **54.4 µs** | 101 µs | 60.3 µs | 318 µs |
+
+#### Multiply
+
+| Digits in each number | bint | helloGMP | AptInt | BigNum |
+|---:|---:|---:|---:|---:|
+| 1 | **159 ns** | 262 ns | **156 ns** | 1.46 µs |
+| 16 | **262 ns** | 509 ns | **264 ns** | 2.23 µs |
+| 64 | **502 ns** | 989 ns | 532 ns | 5.49 µs |
+| 256 | 5.40 µs | 5.08 µs | **4.02 µs** | 50.5 µs |
+| 1,024 | **67.4 µs** | 127 µs | 74.1 µs | 740 µs |
+| 4,096 | **581 µs** | 1.26 ms | 651 µs | 11.5 ms |
+| 16,384 | 5.69 ms | 11.7 ms | **5.04 ms** | 179 ms |
+| 32,768 | **14.8 ms** | 35.4 ms | 16.5 ms | – |
+
+#### Divide
+
+| Digits (dividend ÷ divisor) | bint | helloGMP | AptInt | BigNum |
+|---:|---:|---:|---:|---:|
+| 4 ÷ 1 | **226 ns** | 385 ns | 277 ns | 5.14 µs |
+| 64 ÷ 16 | **799 ns** | 1.70 µs | 918 ns | 258 µs |
+| 256 ÷ 64 | **2.95 µs** | 5.67 µs | 3.45 µs | 681 µs |
+| 1,024 ÷ 256 | 55.8 µs | **47.7 µs** | 59.8 µs | 52.3 ms |
+| 4,096 ÷ 1,024 | **643 µs** | **657 µs** | 935 µs | – |
+| 16,384 ÷ 4,096 | **5.00 ms** | 9.84 ms | 6.55 ms | – |
+| 32,768 ÷ 8,192 | **13.8 ms** | 38.6 ms | 17.3 ms | – |
+
+#### Power (`a^10`)
+
+| Digits in `a` | bint | helloGMP | AptInt | BigNum |
+|---:|---:|---:|---:|---:|
+| 1 | **580 ns** | 1.99 µs | 771 ns | 25.7 µs |
+| 16 | **1.65 µs** | 6.56 µs | 3.42 µs | 36.2 µs |
+| 64 | **11.5 µs** | 53.2 µs | 26.5 µs | 209 µs |
+| 256 | **210 µs** | 695 µs | 436 µs | 2.41 ms |
+| 1,024 | **2.01 ms** | 7.38 ms | 4.14 ms | 34.7 ms |
+| 4,096 | **18.1 ms** | 78.5 ms | 35.6 ms | – |
+
+#### Integer square root
+
+| Digits | bint | helloGMP | AptInt |
+|---:|---:|---:|---:|
+| 1 | **1.61 µs** | 5.04 µs | 13.0 µs |
+| 16 | **18.5 µs** | 219 µs | 25.4 µs |
+| 64 | **18.2 µs** | 1.50 ms | 67.7 µs |
+| 256 | **37.9 µs** | 455 µs | 127 µs |
+| 1,024 | **219 µs** | 6.71 ms | **217 µs** |
+| 4,096 | **1.32 ms** | 114 ms | 1.73 ms |
+| 16,384 | **11.0 ms** | 1.32 s | 12.4 ms |
+| 32,768 | **33.9 ms** | 7.64 s | **33.0 ms** |
+
+#### Parse decimal text
+
+| Digits | bint | helloGMP | AptInt | BigNum |
+|---:|---:|---:|---:|---:|
+| 1 | 357 ns | **335 ns** | 353 ns | 3.00 µs |
+| 16 | 672 ns | **558 ns** | **570 ns** | 529 µs |
+| 64 | 1.82 µs | **1.25 µs** | 1.53 µs | 60.4 ms |
+| 256 | 8.20 µs | **3.41 µs** | 7.26 µs | – |
+| 1,024 | 72.7 µs | **12.6 µs** | 71.8 µs | – |
+| 4,096 | 966 µs | **48.4 µs** | 983 µs | – |
+| 16,384 | 14.6 ms | **193 µs** | 14.8 ms | – |
+| 32,768 | 57.7 ms | **380 µs** | 58.7 ms | – |
+
+#### Format as decimal text
+
+| Digits | bint | helloGMP | AptInt | BigNum |
+|---:|---:|---:|---:|---:|
+| 1 | 369 ns | **133 ns** | 333 ns | 1.04 µs |
+| 16 | 507 ns | **426 ns** | 479 ns | 81.9 µs |
+| 64 | **1.32 µs** | **1.29 µs** | **1.35 µs** | 399 µs |
+| 256 | 7.20 µs | **4.03 µs** | 7.22 µs | 3.21 ms |
+| 1,024 | 71.9 µs | **15.5 µs** | 73.6 µs | 111 ms |
+| 4,096 | 976 µs | **62.1 µs** | 993 µs | – |
+| 16,384 | 14.9 ms | **244 µs** | 15.3 ms | – |
+| 32,768 | 58.8 ms | **490 µs** | 60.6 ms | – |
+
+#### Write big-endian bytes
+
+| Digits | bint | helloGMP |
+|---:|---:|---:|
+| 4 | **144 ns** | 17.6 µs |
+| 64 | **220 ns** | 40.9 µs |
+| 256 | **414 ns** | 174 µs |
+| 1,024 | **1.31 µs** | 1.67 ms |
+| 4,096 | **4.65 µs** | 23.1 ms |
+| 16,384 | **16.9 µs** | 358 ms |
+| 32,768 | **32.8 µs** | 1.44 s |
+
+#### Read big-endian bytes
+
+| Digits (approximate) | bint | helloGMP |
+|---:|---:|---:|
+| 4 | **200 ns** | 23.6 µs |
+| 64 | **197 ns** | 23.6 µs |
+| 256 | **234 ns** | 28.2 µs |
+| 1,024 | **331 ns** | 45.8 µs |
+| 4,096 | **732 ns** | 150 µs |
+| 16,384 | **2.25 µs** | 2.25 ms |
+| 32,768 | **4.64 µs** | 18.4 ms |
+
+#### Convert to scientific notation
+
+| Digits | bint | helloGMP | BigNum |
+|---:|---:|---:|---:|
+| 1 | **24.0 ns** | 359 ns | 976 ns |
+| 16 | **30.6 ns** | 807 ns | 88.4 µs |
+| 64 | **33.8 ns** | 1.64 µs | 404 µs |
+| 256 | **94.7 ns** | 4.39 µs | 3.27 ms |
+| 1,024 | **87.2 ns** | 15.7 µs | 112 ms |
+| 4,096 | **71.6 ns** | 62.1 µs | – |
+| 16,384 | **104 ns** | 241 µs | – |
+| 32,768 | **222 ns** | 473 µs | – |
+
+</details>
 
 ## Changelog format
 
