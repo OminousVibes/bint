@@ -1326,22 +1326,6 @@ function core.mul_mut(a: Bint, b: Bint): Bint
 	return a
 end
 
--- Adjust a truncated remainder to a floor remainder.
-local function correct_remainder(self_sign: number, div_sign: number, r: Bint, divisor: Bint): Bint
-	if r.signum == 0 then return r end
-	if self_sign == div_sign then
-		if div_sign == -1 then
-			r.signum = -1
-		end
-		return r
-	end
-
-	local l, s = add_signed(divisor.limbs, divisor.signum, r.limbs, r.signum)
-	r.limbs = l
-	r.signum = s
-	return r
-end
-
 -- Unsigned division driver used by floor/trunc wrappers and algorithm entrypoints.
 local function unsigned_divmod(
 	U: {number},
@@ -1381,23 +1365,16 @@ local function divmod_mode(
 		end
 		return make_zero(), clone_bint(a)
 	elseif cmp == 0 then
-		if floor_mode then
-			return from_raw({1}, floor(as / bs)), make_zero()
-		end
-		return from_raw({1}, as * bs > 0 and 1 or -1), make_zero()
+		return from_raw({1}, as * bs), make_zero()
 	end
 
 	local q_limbs, r_limbs = unsigned_divmod(U, V, raw_div)
-	local q_sign = as * bs > 0 and 1 or -1
-	local q = from_raw(q_limbs, q_sign)
+	local q = from_raw(q_limbs, as * bs)
 	local r = from_raw(r_limbs, as)
-	if floor_mode then
-		r = correct_remainder(as, bs, r, b)
-		if as ~= bs and r.signum ~= 0 then
-			q.limbs = add_limbs_mut(q.limbs, {1})
-			strip_zeros(q.limbs)
-		end
-		q.signum = q_sign
+	-- Truncated -> floor: only inexact divisions with mixed signs differ.
+	if floor_mode and as ~= bs and r.signum ~= 0 then
+		q.limbs = add_limbs_mut(q.limbs, {1})
+		r.limbs, r.signum = add_signed(b.limbs, bs, r.limbs, r.signum)
 	end
 	return q, r
 end
