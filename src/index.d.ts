@@ -122,8 +122,8 @@ interface BintTuning {
 
 /** @internal */
 interface BintHelpers {
-	/** Mutates `limbs` in place by removing trailing zero limbs. */
-	strip_zeros(limbs: LimbArray): void;
+	/** Mutates `limbs` in place by removing trailing zero limbs; returns the resulting length. */
+	strip_zeros(limbs: LimbArray, len?: number): number;
 	mul_by_int(limbs: LimbArray, d: number): LimbArray;
 	div_by_int(limbs: LimbArray, d: number, in_place?: boolean): LuaTuple<[LimbArray, LimbArray]>;
 	div_by_int_exact(limbs: LimbArray, d: number, in_place?: boolean, ctx?: string): LimbArray;
