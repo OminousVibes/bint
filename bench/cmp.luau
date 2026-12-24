@@ -2,16 +2,22 @@
 --!nolint
 
 --[[
-  benchmark.luau — compare bint, helloGMP, and AptInt
+  cmp.luau — compare bint, helloGMP, and AptInt
 
   Usage:
-    lune run benchmark
+    lune run bench/setup    (once, to download the other libraries)
+    lune run bench/cmp.luau
 ]]
 
 local mod = require("../src")
-local hello_mpz = require("./base/helloGMP")
-local aptint = require("./base/aptint/AptInt")
 local stdio = require("@lune/stdio")
+
+local loaded, hello_mpz, aptint = pcall(function()
+	return require("./base/helloGMP/hello_mpz"), require("./base/aptint/AptInt")
+end)
+if not loaded then
+	error(`{hello_mpz}\n\nCould not load the libraries to compare against. Download them with: lune run bench/setup`, 0)
+end
 
 local bint = mod.bint
 local core = mod.core

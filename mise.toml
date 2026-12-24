@@ -23,6 +23,10 @@ run = "stylua ."
 description = "Check Luau formatting without writing"
 run = "stylua --check ."
 
+[tasks."bench:setup"]
+description = "Download the libraries that bench/cmp.luau compares against"
+run = "lune run bench/setup"
+
 [tasks.lint]
 description = "Lint the TypeScript declarations and type-check Luau sources"
 run = [

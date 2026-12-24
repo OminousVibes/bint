@@ -136,6 +136,15 @@ lune run libs/specs --tag stress          # everything including slow/deep check
 lune run libs/specs --list-tags           # show available tags and counts
 ```
 
+## Benchmarks
+
+`bench/cmp.luau` compares bint with [helloGMP](https://github.com/zenithhhhchannhhhh/helloGMP) and [AptInt](https://github.com/fosterchild1/AptInt). Those libraries are not part of this repository, so download them first.
+
+```bash
+lune run bench/setup       # download the other libraries at pinned commits
+lune run bench/cmp.luau    # run the comparison
+```
+
 ## Changelog format
 
 This repository uses the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) structure.
