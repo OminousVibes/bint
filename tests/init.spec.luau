@@ -201,7 +201,7 @@ return function(t)
 				expect(S(bint.from_int(1))).to.equal("1")
 				expect(S(bint.from_int(-1))).to.equal("-1")
 				expect(S(bint.from_int(16777216))).to.equal("16777216")
-				
+
 				local n = -123456789
 				expect(S(bint.from_int(n))).to.equal(N(n))
 			end)
@@ -351,11 +351,11 @@ return function(t)
 				expect(S(-bint("5"))).to.equal("-5")
 			end)
 
-				it("instance methods should support divmod/tdivmod/pow coercion and chaining", function()
-					local a = bint("20")
-					local q, r = a:divmod("6")
-					expect(S(q)).to.equal("3")
-					expect(S(r)).to.equal("2")
+			it("instance methods should support divmod/tdivmod/pow coercion and chaining", function()
+				local a = bint("20")
+				local q, r = a:divmod("6")
+				expect(S(q)).to.equal("3")
+				expect(S(r)).to.equal("2")
 
 				local tq, tr = bint("-20"):tdivmod(6)
 				expect(S(tq)).to.equal("-3")
@@ -675,7 +675,7 @@ return function(t)
 		end)
 
 			--## Tonumber and bit/word shifts
-			describe.tags(TAG_FULL, "to_number and shifts", function()
+		describe.tags(TAG_FULL, "to_number and shifts", function()
 			it("to_number should be exact up to 2^53 and return number type for bigger values", function()
 				expect(bint.to_number(bint("9007199254740991"))).to.equal(9007199254740991)
 				expect(bint.to_number(bint("9007199254740992"))).to.equal(9007199254740992)
@@ -684,9 +684,9 @@ return function(t)
 				expect(type(bint.to_number(huge))).to.equal("number")
 			end)
 
-				it("word shifts should preserve sign and be inverse for exact shifted values", function()
-					expect(S(core.lshift_words(bint.one(), 1))).to.equal("16777216")
-					expect(S(core.rshift_words(bint("16777216"), 1))).to.equal("1")
+			it("word shifts should preserve sign and be inverse for exact shifted values", function()
+				expect(S(core.lshift_words(bint.one(), 1))).to.equal("16777216")
+				expect(S(core.rshift_words(bint("16777216"), 1))).to.equal("1")
 				expect(S(core.rshift_words(bint("-16777216"), 1))).to.equal("-1")
 				expect(S(core.rshift_words(bint.one(), 1))).to.equal("0")
 				expect(S(core.lshift_words(bint.zero(), 5))).to.equal("0")
@@ -702,183 +702,183 @@ return function(t)
 						local y = core.lshift_words(x, n)
 						local z = core.rshift_words(y, n)
 						expect(S(z)).to.equal(S(x))
-						end
 					end
-				end)
+				end
+			end)
 
-				it("bit shifts should match exact arithmetic on safe integers (dense oracle)", function()
-					for a = -4096, 4096 do
-						for n = 0, 12 do
+			it("bit shifts should match exact arithmetic on safe integers (dense oracle)", function()
+				for a = -4096, 4096 do
+					for n = 0, 12 do
+						expect_shift_matches_safe_number(a, n)
+					end
+				end
+
+				for _, a in ipairs({ -1, 0, 1, -3, 3, -127, 127, -1024, 1024 }) do
+					for _, n in ipairs({ 13, 17, 23, 24, 25, 31 }) do
+						-- Chosen so a * 2^n remains exact under the 2^53 safe-integer bound.
+						if math.abs(a) <= 2 ^ (53 - n) then
 							expect_shift_matches_safe_number(a, n)
 						end
 					end
-
-					for _, a in ipairs({ -1, 0, 1, -3, 3, -127, 127, -1024, 1024 }) do
-						for _, n in ipairs({ 13, 17, 23, 24, 25, 31 }) do
-							-- Chosen so a * 2^n remains exact under the 2^53 safe-integer bound.
-							if math.abs(a) <= 2 ^ (53 - n) then
-								expect_shift_matches_safe_number(a, n)
-							end
-						end
-					end
-				end)
-
-				it("rshift should use arithmetic semantics for negatives and large shift counts", function()
-					expect(S(core.rshift(bint("-1"), 1))).to.equal("-1")
-					expect(S(core.rshift(bint("-1"), 200))).to.equal("-1")
-					expect(S(core.rshift(bint("-2"), 1))).to.equal("-1")
-					expect(S(core.rshift(bint("-3"), 1))).to.equal("-2")
-					expect(S(core.rshift(bint("-5"), 2))).to.equal("-2")
-					expect(S(core.rshift(bint("-16777217"), 24))).to.equal("-2")
-					expect(S(core.rshift(bint("1"), 200))).to.equal("0")
-				end)
-
-				it("bit shifts should match multiply/divide by powers of two across limb boundaries", function()
-					local values = {
-						bint("1"),
-						bint("-1"),
-						bint("12345678901234567890"),
-						bint("-12345678901234567890"),
-						make_big(8, 101, 1),
-						make_big(8, 103, -1),
-						make_big(65, 107, 1),
-						make_big(65, 109, -1),
-					}
-					local shifts = { 0, 1, 7, 23, 24, 25, 31, 47, 48, 49, 72, 96 }
-
-					for _, x in ipairs(values) do
-						for _, n in ipairs(shifts) do
-							local p2 = core.pow(bint.from_int(2), bint.from_int(n))
-							expect(S(core.lshift(x, n))).to.equal(S(core.mul(x, p2)))
-							expect(S(core.rshift(x, n))).to.equal(S(core.idiv(x, p2)))
-						end
-					end
-				end)
-
-				it("bit shifts should compose and round-trip exactly for large values and unusual counts", function()
-					local values = {
-						make_big(16, 211, 1),
-						make_big(16, 223, -1),
-						make_big(130, 227, 1),
-						make_big(130, 229, -1),
-					}
-					local counts = { 0, 1, 5, 23, 24, 25, 47, 48, 49, 255, 256, 257, 1023, 1024, 1025 }
-					local pairs = {
-						{ 0, 0 },
-						{ 1, 23 },
-						{ 23, 1 },
-						{ 24, 25 },
-						{ 255, 257 },
-						{ 1023, 25 },
-					}
-
-					for _, x in ipairs(values) do
-						for _, n in ipairs(counts) do
-							expect(S(core.rshift(core.lshift(x, n), n))).to.equal(S(x))
-						end
-
-						for _, pair in ipairs(pairs) do
-							local a, b = pair[1], pair[2]
-							expect(S(core.lshift(core.lshift(x, a), b))).to.equal(S(core.lshift(x, a + b)))
-							expect(S(core.rshift(core.rshift(x, a), b))).to.equal(S(core.rshift(x, a + b)))
-						end
-					end
-				end)
-
-				it("bit shifts should handle extreme counts and saturate arithmetic right shift", function()
-					local pos = make_big(150, 251, 1)
-					local neg = make_big(150, 257, -1)
-					local huge_counts = {
-						#pos.limbs * 24 + 1,
-						#pos.limbs * 24 + 17,
-						4096,
-						4097,
-						10000,
-					}
-
-					for _, n in ipairs(huge_counts) do
-						expect(S(core.rshift(pos, n))).to.equal("0")
-						expect(S(core.rshift(neg, n))).to.equal("-1")
-						expect(S(core.rshift(bint.one(), n))).to.equal("0")
-						expect(S(core.rshift(bint("-1"), n))).to.equal("-1")
-					end
-				end)
-
-				it("bit shifts should match word shifts at exact 24-bit multiples and preserve arithmetic semantics", function()
-					local positives = {
-						bint("1"),
-						bint("16777217"),
-						bint("12345678901234567890"),
-						make_big(10, 263, 1),
-					}
-					for _, x in ipairs(positives) do
-						for k = 0, 6 do
-							expect(S(core.lshift(x, 24 * k))).to.equal(S(core.lshift_words(x, k)))
-							expect(S(core.rshift(x, 24 * k))).to.equal(S(core.rshift_words(x, k)))
-						end
-					end
-
-					-- Negative values use arithmetic bit-shift semantics, which intentionally differ
-					-- from sign-magnitude word shifts when discarded bits are non-zero.
-					expect(S(core.rshift(bint("-1"), 24))).to.equal("-1")
-					expect(S(core.rshift_words(bint("-1"), 1))).to.equal("0")
-					expect(S(core.rshift(bint("-33554431"), 24))).to.equal("-2")
-					expect(S(core.rshift_words(bint("-33554431"), 1))).to.equal("-1")
-
-					-- When divisibility is exact, arithmetic bit shifts agree with word shifts even for negatives.
-					local exact_neg = core.lshift_words(make_big(8, 269, -1), 3)
-					for k = 0, 3 do
-						expect(S(core.rshift(exact_neg, 24 * k))).to.equal(S(core.rshift_words(exact_neg, k)))
-					end
-				end)
+				end
 			end)
 
-			--## Algorithm path coverage
-			-- Exercises basecase/Karatsuba/Toom-3 mul and Knuth/Burnikel-Ziegler div paths directly.
-			describe.tags(TAG_FAST, "algorithm path coverage", function()
-				it("mul schoolbook unsplit path matches split path at the exact-safe boundary", function()
-					local function all_max_limbs(len)
-						local limbs = table.create(len)
-						for i = 1, len do
-							limbs[i] = BASE - 1
-						end
-						return bint.from_limbs(limbs, 1)
+			it("rshift should use arithmetic semantics for negatives and large shift counts", function()
+				expect(S(core.rshift(bint("-1"), 1))).to.equal("-1")
+				expect(S(core.rshift(bint("-1"), 200))).to.equal("-1")
+				expect(S(core.rshift(bint("-2"), 1))).to.equal("-1")
+				expect(S(core.rshift(bint("-3"), 1))).to.equal("-2")
+				expect(S(core.rshift(bint("-5"), 2))).to.equal("-2")
+				expect(S(core.rshift(bint("-16777217"), 24))).to.equal("-2")
+				expect(S(core.rshift(bint("1"), 200))).to.equal("0")
+			end)
+
+			it("bit shifts should match multiply/divide by powers of two across limb boundaries", function()
+				local values = {
+					bint("1"),
+					bint("-1"),
+					bint("12345678901234567890"),
+					bint("-12345678901234567890"),
+					make_big(8, 101, 1),
+					make_big(8, 103, -1),
+					make_big(65, 107, 1),
+					make_big(65, 109, -1),
+				}
+				local shifts = { 0, 1, 7, 23, 24, 25, 31, 47, 48, 49, 72, 96 }
+
+				for _, x in ipairs(values) do
+					for _, n in ipairs(shifts) do
+						local p2 = core.pow(bint.from_int(2), bint.from_int(n))
+						expect(S(core.lshift(x, n))).to.equal(S(core.mul(x, p2)))
+						expect(S(core.rshift(x, n))).to.equal(S(core.idiv(x, p2)))
+					end
+				end
+			end)
+
+			it("bit shifts should compose and round-trip exactly for large values and unusual counts", function()
+				local values = {
+					make_big(16, 211, 1),
+					make_big(16, 223, -1),
+					make_big(130, 227, 1),
+					make_big(130, 229, -1),
+				}
+				local counts = { 0, 1, 5, 23, 24, 25, 47, 48, 49, 255, 256, 257, 1023, 1024, 1025 }
+				local pairs = {
+					{ 0, 0 },
+					{ 1, 23 },
+					{ 23, 1 },
+					{ 24, 25 },
+					{ 255, 257 },
+					{ 1023, 25 },
+				}
+
+				for _, x in ipairs(values) do
+					for _, n in ipairs(counts) do
+						expect(S(core.rshift(core.lshift(x, n), n))).to.equal(S(x))
 					end
 
-					for _, len in ipairs({31, 32}) do
-						local a = all_max_limbs(len)
-						local b = all_max_limbs(len)
-						local split = algorithms.mul_schoolbook_split(a, b)
-						local unsplit = algorithms.mul_schoolbook_unsplit(a, b)
-						local auto = algorithms.mul_schoolbook(a, b)
-						expect(S(unsplit)).to.equal(S(split))
-						expect(S(auto)).to.equal(S(split))
+					for _, pair in ipairs(pairs) do
+						local a, b = pair[1], pair[2]
+						expect(S(core.lshift(core.lshift(x, a), b))).to.equal(S(core.lshift(x, a + b)))
+						expect(S(core.rshift(core.rshift(x, a), b))).to.equal(S(core.rshift(x, a + b)))
 					end
+				end
+			end)
+
+			it("bit shifts should handle extreme counts and saturate arithmetic right shift", function()
+				local pos = make_big(150, 251, 1)
+				local neg = make_big(150, 257, -1)
+				local huge_counts = {
+					#pos.limbs * 24 + 1,
+					#pos.limbs * 24 + 17,
+					4096,
+					4097,
+					10000,
+				}
+
+				for _, n in ipairs(huge_counts) do
+					expect(S(core.rshift(pos, n))).to.equal("0")
+					expect(S(core.rshift(neg, n))).to.equal("-1")
+					expect(S(core.rshift(bint.one(), n))).to.equal("0")
+					expect(S(core.rshift(bint("-1"), n))).to.equal("-1")
+				end
+			end)
+
+			it("bit shifts should match word shifts at exact 24-bit multiples and preserve arithmetic semantics", function()
+				local positives = {
+					bint("1"),
+					bint("16777217"),
+					bint("12345678901234567890"),
+					make_big(10, 263, 1),
+				}
+				for _, x in ipairs(positives) do
+					for k = 0, 6 do
+						expect(S(core.lshift(x, 24 * k))).to.equal(S(core.lshift_words(x, k)))
+						expect(S(core.rshift(x, 24 * k))).to.equal(S(core.rshift_words(x, k)))
+					end
+				end
+
+				-- Negative values use arithmetic bit-shift semantics, which intentionally differ
+				-- from sign-magnitude word shifts when discarded bits are non-zero.
+				expect(S(core.rshift(bint("-1"), 24))).to.equal("-1")
+				expect(S(core.rshift_words(bint("-1"), 1))).to.equal("0")
+				expect(S(core.rshift(bint("-33554431"), 24))).to.equal("-2")
+				expect(S(core.rshift_words(bint("-33554431"), 1))).to.equal("-1")
+
+				-- When divisibility is exact, arithmetic bit shifts agree with word shifts even for negatives.
+				local exact_neg = core.lshift_words(make_big(8, 269, -1), 3)
+				for k = 0, 3 do
+					expect(S(core.rshift(exact_neg, 24 * k))).to.equal(S(core.rshift_words(exact_neg, k)))
+				end
+			end)
+		end)
+
+		--## Algorithm path coverage
+			-- Exercises basecase/Karatsuba/Toom-3 mul and Knuth/Burnikel-Ziegler div paths directly.
+		describe.tags(TAG_FAST, "algorithm path coverage", function()
+			it("mul schoolbook unsplit path matches split path at the exact-safe boundary", function()
+				local function all_max_limbs(len)
+					local limbs = table.create(len)
+					for i = 1, len do
+						limbs[i] = BASE - 1
+					end
+					return bint.from_limbs(limbs, 1)
+				end
+
+				for _, len in ipairs({31, 32}) do
+					local a = all_max_limbs(len)
+					local b = all_max_limbs(len)
+					local split = algorithms.mul_schoolbook_split(a, b)
+					local unsplit = algorithms.mul_schoolbook_unsplit(a, b)
+					local auto = algorithms.mul_schoolbook(a, b)
+					expect(S(unsplit)).to.equal(S(split))
+					expect(S(auto)).to.equal(S(split))
+				end
 
 					-- 33x33 exceeds the unsplit exactness proof bound; the auto basecase must use split.
-					do
-						local a = all_max_limbs(33)
-						local b = all_max_limbs(33)
-						local split = algorithms.mul_schoolbook_split(a, b)
-						local auto = algorithms.mul_schoolbook(a, b)
-						expect(S(auto)).to.equal(S(split))
-					end
+				do
+					local a = all_max_limbs(33)
+					local b = all_max_limbs(33)
+					local split = algorithms.mul_schoolbook_split(a, b)
+					local auto = algorithms.mul_schoolbook(a, b)
+					expect(S(auto)).to.equal(S(split))
+				end
 
-					-- Guard is based on the widest column (min operand size), so 33x32 is still safe.
-					do
-						local a = all_max_limbs(33)
-						local b = all_max_limbs(32)
-						local split = algorithms.mul_schoolbook_split(a, b)
-						local unsplit = algorithms.mul_schoolbook_unsplit(a, b)
-						local auto = algorithms.mul_schoolbook(a, b)
-						expect(S(unsplit)).to.equal(S(split))
-						expect(S(auto)).to.equal(S(split))
-					end
-				end)
+				-- Guard is based on the widest column (min operand size), so 33x32 is still safe.
+				do
+					local a = all_max_limbs(33)
+					local b = all_max_limbs(32)
+					local split = algorithms.mul_schoolbook_split(a, b)
+					local unsplit = algorithms.mul_schoolbook_unsplit(a, b)
+					local auto = algorithms.mul_schoolbook(a, b)
+					expect(S(unsplit)).to.equal(S(split))
+					expect(S(auto)).to.equal(S(split))
+				end
+			end)
 
-				it("division path: knuth-sized operands should satisfy floor/trunc invariants", function()
-					local a = make_big(300, 97, -1)
-					local b = make_big(300, 131, 1)
+			it("division path: knuth-sized operands should satisfy floor/trunc invariants", function()
+				local a = make_big(300, 97, -1)
+				local b = make_big(300, 131, 1)
 
 				local qf, rf = core.divmod(a, b)
 				expect(S(qf * b + rf)).to.equal(S(a))
@@ -2224,7 +2224,7 @@ return function(t)
 		--## internals.algorithms: correctness at arbitrary sizes
 		-- Each algorithm is tested at sizes on both sides of the dispatch threshold,
 		-- exercising correctness that cannot be reached through core.* dispatch alone.
-			describe.tags(TAG_FULL, "internals.algorithms: correctness at arbitrary sizes", function()
+		describe.tags(TAG_FULL, "internals.algorithms: correctness at arbitrary sizes", function()
 			local signs = {{1,1},{1,-1},{-1,1},{-1,-1}}
 
 			--## Multiplication
