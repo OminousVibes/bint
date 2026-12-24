@@ -609,6 +609,23 @@ return function(t)
 				end
 			end)
 
+			it("power-of-two bases should map digits straight onto limbs", function()
+				local x = bint.from_limbs({ 0xABCDEF, 0, 0x00F00D, 1 }, 1)
+				expect(bint.to_string(x, 16)).to.equal("100f00d000000abcdef")
+				expect_bint_eq(bint.from_string("100F00D000000abcdef", 16), x)
+
+				for base, limb_digits in { [2] = 24, [4] = 12, [8] = 8, [16] = 6 } do
+					local limb_base = "1" .. string.rep("0", limb_digits)
+					expect(bint.to_string(bint.from_int(BASE), base)).to.equal(limb_base)
+					expect_bint_eq(bint.from_string("0" .. limb_base, base), bint.from_int(BASE))
+
+					local top_digit = bint.to_string(bint.from_int(base - 1), base)
+					local limb_max = string.rep(top_digit, limb_digits)
+					expect(bint.to_string(bint.from_int(BASE - 1), base)).to.equal(limb_max)
+					expect_bint_eq(bint.from_string(limb_max, base), bint.from_int(BASE - 1))
+				end
+			end)
+
 			it("to_string/from_string should round-trip across bases for many values", function()
 				local bases = { 2, 3, 8, 10, 16, 36 }
 				local samples = {

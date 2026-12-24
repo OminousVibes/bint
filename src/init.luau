@@ -949,7 +949,8 @@ end
 
 -- Tables for string conversion, indexed by base (BASE_LETTERS by digit value).
 -- Digits are converted in chunks: the largest power of the base up to RADIX_CHUNK,
--- which keeps chunk * BASE below 2^53.
+-- which keeps chunk * BASE below 2^53. Bases 2, 4, 8 and 16 stop at exactly BASE,
+-- so each limb is one chunk and needs no conversion.
 local BASE_LETTERS = {}
 do
 	for i = 0,  9 do BASE_LETTERS[i] = tostring(i) end
@@ -960,10 +961,10 @@ local CHUNK_DIGITS: {number} = {}
 local CHUNK_VALUES: {number} = {}
 local BAD_DIGIT: {string} = {}
 -- string.format patterns for a whole chunk, for the bases that have one.
-local CHUNK_FORMATS: {[number]: string} = { [10] = "%08d" }
+local CHUNK_FORMATS: {[number]: string} = { [8] = "%08o", [10] = "%08d", [16] = "%06x" }
 for base = 2, 36 do
 	local digits, value = 1, base
-	while value * base <= RADIX_CHUNK do
+	while value ~= BASE and value * base <= RADIX_CHUNK do
 		digits += 1
 		value *= base
 	end
@@ -990,6 +991,8 @@ local function from_digits(str: string, base: number, negative: boolean): Bint
 	for i = #str, 1, -digits do
 		tinsert(chunks, tonumber(ssub(str, mmax(i - digits + 1, 1), i), base) or 0)
 	end
+
+	if chunk == BASE then return from_raw(chunks, negative and -1 or 1) end
 
 	local out: {number} = {}
 	local chunksLen = #chunks
@@ -1623,21 +1626,28 @@ function bint.to_string(a: Bint, base: number?): string
 	local limbs = a.limbs
 
 	local digits, chunk, format = CHUNK_DIGITS[b], CHUNK_VALUES[b], CHUNK_FORMATS[b]
-	local clone = tclone(limbs)
-	local cloneLen = #clone
-	local chunk_count = ceil(cloneLen * log10(BASE) / log10(chunk))
+	local chunk_count = ceil(#limbs * log10(BASE) / log10(chunk))
 	local chunks: {string} = tcreate(chunk_count, "") :: {string}
 	local idx = chunk_count
-	while cloneLen > 0 do
-		local carry = 0
-		for i = cloneLen, 1, -1 do
-			local val = clone[i] + carry * BASE
-			carry = val % chunk
-			clone[i] = floor(val / chunk)
+	if chunk == BASE then
+		for _, limb in limbs do
+			chunks[idx] = if format then sformat(format, limb) else chunk_to_text(limb, b, digits)
+			idx -= 1
 		end
-		chunks[idx] = if format then sformat(format, carry) else chunk_to_text(carry, b, digits)
-		idx -= 1
-		cloneLen = strip_zeros(clone, cloneLen)
+	else
+		local clone = tclone(limbs)
+		local cloneLen = #clone
+		while cloneLen > 0 do
+			local carry = 0
+			for i = cloneLen, 1, -1 do
+				local val = clone[i] + carry * BASE
+				carry = val % chunk
+				clone[i] = floor(val / chunk)
+			end
+			chunks[idx] = if format then sformat(format, carry) else chunk_to_text(carry, b, digits)
+			idx -= 1
+			cloneLen = strip_zeros(clone, cloneLen)
+		end
 	end
 
 	-- remove leading zeros from the first chunk
