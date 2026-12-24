@@ -256,6 +256,22 @@ return function(t)
 				expect(S(bint.from_string("Z", 36))).to.equal("35")
 			end)
 
+			it("from_string should reject text that tonumber accepts", function()
+				for _, text in ipairs({" 1", "1 ", "+1", "--1", "1.0", "1\n", "1\0"}) do
+					for _, base in ipairs({2, 10, 16, 36}) do
+						expect(function()
+							bint.from_string(text, base)
+						end).to.throw("invalid character")
+					end
+				end
+				expect(function()
+					bint.from_string("0x10", 16)
+				end).to.throw("invalid character 'x' for base 16")
+				expect(function()
+					bint.from_string("1e5", 10)
+				end).to.throw("invalid character 'e' for base 10")
+			end)
+
 			it("from_string should reject malformed and out-of-range inputs", function()
 				expect(function()
 					bint.from_string("")
@@ -265,10 +281,10 @@ return function(t)
 				end).to.throw()
 				expect(function()
 					bint.from_string("12x", 10)
-				end).to.throw()
+				end).to.throw("invalid character 'x' for base 10")
 				expect(function()
 					bint.from_string("2", 2)
-				end).to.throw()
+				end).to.throw("invalid character '2' for base 2")
 				expect(function()
 					bint.from_string("10", 1)
 				end).to.throw()
@@ -566,6 +582,33 @@ return function(t)
 
 		--## String and base conversion
 		describe.tags(TAG_FULL, "string/base conversion", function()
+			it("every base should match digit-at-a-time conversion", function()
+				local letters = "0123456789abcdefghijklmnopqrstuvwxyz"
+				for base = 2, 36 do
+					for _, len in ipairs({1, 2, 3, 9}) do
+						local limbs = make_limbs(len, base * 37 + len)
+						if len == 9 then
+							limbs[3], limbs[4], limbs[8] = 0, 0, 0
+						end
+						local x = bint.from_limbs(limbs, 1)
+
+						local digits, rest = {}, limbs
+						while #rest > 0 do
+							local q, r = helpers.div_by_int(rest, base)
+							local d = r[1] or 0
+							table.insert(digits, 1, string.sub(letters, d + 1, d + 1))
+							rest = q
+						end
+						local text = table.concat(digits)
+
+						expect(bint.to_string(x, base)).to.equal(text)
+						expect(bint.to_string(core.neg(x), base)).to.equal("-" .. text)
+						expect_bint_eq(bint.from_string(text, base), x)
+						expect_bint_eq(bint.from_string("-000" .. string.upper(text), base), core.neg(x))
+					end
+				end
+			end)
+
 			it("to_string/from_string should round-trip across bases for many values", function()
 				local bases = { 2, 3, 8, 10, 16, 36 }
 				local samples = {

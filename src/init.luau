@@ -49,7 +49,7 @@ values and performs no coercion or input validation.
 local BASE                           = 2^24                  -- 16777216; limb*limb < 2^53 (safe in doubles)
 local BASE_MASK                      = 0xFFFFFF              -- BASE - 1
 local BASE_POW                       = 24
-local RADIX_CHUNK                    = 1e8                   -- 10^8; for decimal I/O chunking
+local RADIX_CHUNK                    = 1e8                   -- 10^8; upper bound on a string conversion chunk
 local DEFAULT_MUL_SPLIT_THR          = 33                    -- switch unsplit -> split schoolbook at this min-limb width
 local DEFAULT_KARATSUBA_THR          = 36                    -- switch to Karatsuba (limbs)
 local DEFAULT_TOOM3_THR              = 128                   -- switch to Toom-3 (limbs)
@@ -90,6 +90,7 @@ local schar   = string.char
 local ssub    = string.sub
 local slen    = string.len
 local sfind   = string.find
+local smatch  = string.match
 local sreverse = string.reverse
 
 local mulSplitThr: number = DEFAULT_MUL_SPLIT_THR
@@ -946,19 +947,48 @@ function bint.from_int(n: number): Bint
 	return setmetatable({ limbs = limbs, signum = sign }, Bint) :: Bint
 end
 
--- Decimal string to Bint via chunked 10^8 conversion.
-local function from_string_dec(str: string, negative: boolean): Bint
-	if sfind(str, "[^0-9]") ~= nil then
-		error("bint.from_string: invalid character in decimal string", 2)
+-- Tables for string conversion, indexed by base (BASE_LETTERS by digit value).
+-- Digits are converted in chunks: the largest power of the base up to RADIX_CHUNK,
+-- which keeps chunk * BASE below 2^53.
+local BASE_LETTERS = {}
+do
+	for i = 0,  9 do BASE_LETTERS[i] = tostring(i) end
+	for i = 0, 25 do BASE_LETTERS[10 + i] = schar(97 + i) end
+end
+
+local CHUNK_DIGITS: {number} = {}
+local CHUNK_VALUES: {number} = {}
+local BAD_DIGIT: {string} = {}
+-- string.format patterns for a whole chunk, for the bases that have one.
+local CHUNK_FORMATS: {[number]: string} = { [10] = "%08d" }
+for base = 2, 36 do
+	local digits, value = 1, base
+	while value * base <= RADIX_CHUNK do
+		digits += 1
+		value *= base
+	end
+	CHUNK_DIGITS[base] = digits
+	CHUNK_VALUES[base] = value
+
+	local last = BASE_LETTERS[base - 1]
+	BAD_DIGIT[base] = if base <= 10 then `[^0-{last}]` else `[^0-9a-{last}A-{last:upper()}]`
+end
+
+-- Unsigned digit string in base 2–36 to Bint.
+local function from_digits(str: string, base: number, negative: boolean): Bint
+	-- tonumber alone would accept spaces, signs and 0x prefixes.
+	local bad = smatch(str, BAD_DIGIT[base])
+	if bad then
+		error(sformat("bint.from_string: invalid character '%s' for base %d", bad, base), 3)
 	end
 	local firstNonZero = sfind(str, "[^0]")
 	if firstNonZero == nil then return make_zero() end
 	if firstNonZero ~= 1 then str = ssub(str, firstNonZero) end
 
+	local digits, chunk = CHUNK_DIGITS[base], CHUNK_VALUES[base]
 	local chunks: {number} = {}
-	for i = #str, 1, -8 do
-		local s = mmax(i - 7, 1)
-		tinsert(chunks, tonumber(ssub(str, s, i)) or 0)
+	for i = #str, 1, -digits do
+		tinsert(chunks, tonumber(ssub(str, mmax(i - digits + 1, 1), i), base) or 0)
 	end
 
 	local out: {number} = {}
@@ -966,7 +996,7 @@ local function from_string_dec(str: string, negative: boolean): Bint
 	while chunksLen > 0 do
 		local carry = 0
 		for i = chunksLen, 1, -1 do
-			local val = chunks[i] + carry * RADIX_CHUNK
+			local val = chunks[i] + carry * chunk
 			chunks[i] = floor(val / BASE)
 			carry = val % BASE
 		end
@@ -975,37 +1005,6 @@ local function from_string_dec(str: string, negative: boolean): Bint
 	end
 
 	return from_raw(out, negative and -1 or 1)
-end
-
--- Digit table for base-N string parsing.
-local DIGIT_VALUES: {[string]: number} = {}
-do
-	for i = 0, 9  do DIGIT_VALUES[tostring(i)] = i end
-	for i = 0, 25 do
-		DIGIT_VALUES[schar(97 + i)]  = 10 + i  -- a-z
-		DIGIT_VALUES[schar(65 + i)]  = 10 + i  -- A-Z
-	end
-end
-
--- Base 2–36 string to Bint via multiply-and-add.
-local function from_string_base(str: string, base: number, negative: boolean): Bint
-	local acc: {number} = {}  -- starts as 0
-	for i = 1, #str do
-		local ch = ssub(str, i, i)
-		local dv = DIGIT_VALUES[ch]
-		if dv == nil or dv >= base then
-			error(sformat("bint.from_string: invalid character '%s' for base %d", ch, base), 2)
-		end
-		-- acc = acc * base + dv
-		if #acc > 0 then
-			acc = mul_by_int(acc, base)
-			strip_zeros(acc)
-		end
-		if dv > 0 then
-			acc = add_limbs_mut(acc, {dv})
-		end
-	end
-	return from_raw(acc, negative and -1 or 1)
 end
 
 --- Create a new Bint from a string.
@@ -1028,11 +1027,7 @@ function bint.from_string(s: string, base: number?): Bint
 
 	if #s == 0 then error("bint.from_string: empty string", 2) end
 
-	if b == 10 then
-		return from_string_dec(s, negative)
-	else
-		return from_string_base(s, b, negative)
-	end
+	return from_digits(s, b, negative)
 end
 
 --- Create a new Bint from a raw limb array.
@@ -1601,10 +1596,14 @@ end
 
 --# BASE CONVERSION
 
-local BASE_LETTERS = {}
-do
-	for i = 0,  9 do BASE_LETTERS[i] = tostring(i) end
-	for i = 0, 25 do BASE_LETTERS[10 + i] = schar(97 + i) end
+-- Write value as exactly `digits` digits, padded with zeros.
+local function chunk_to_text(value: number, base: number, digits: number): string
+	local text = ""
+	for _ = 1, digits do
+		text = BASE_LETTERS[value % base] .. text
+		value //= base
+	end
+	return text
 end
 
 --- Convert a Bint to a string.
@@ -1623,38 +1622,27 @@ function bint.to_string(a: Bint, base: number?): string
 	local prefix = a.signum == -1 and "-" or ""
 	local limbs = a.limbs
 
-	if b == 10 then
-		-- Chunked base-2^24 → 10^8 conversion.
-		local clone = tclone(limbs)
-		local cloneLen = #clone
-		local chunk_count = ceil(cloneLen * log10(BASE) / floor(log10(RADIX_CHUNK)))
-		local chunks: {string} = tcreate(chunk_count, "") :: {string}
-		local idx = chunk_count
-		while cloneLen > 0 do
-			local carry = 0
-			for i = cloneLen, 1, -1 do
-				local val = clone[i] + carry * BASE
-				carry = val % RADIX_CHUNK
-				clone[i] = floor(val / RADIX_CHUNK)
-			end
-			chunks[idx] = sformat("%08d", carry)
-			idx -= 1
-			cloneLen = strip_zeros(clone, cloneLen)
+	local digits, chunk, format = CHUNK_DIGITS[b], CHUNK_VALUES[b], CHUNK_FORMATS[b]
+	local clone = tclone(limbs)
+	local cloneLen = #clone
+	local chunk_count = ceil(cloneLen * log10(BASE) / log10(chunk))
+	local chunks: {string} = tcreate(chunk_count, "") :: {string}
+	local idx = chunk_count
+	while cloneLen > 0 do
+		local carry = 0
+		for i = cloneLen, 1, -1 do
+			local val = clone[i] + carry * BASE
+			carry = val % chunk
+			clone[i] = floor(val / chunk)
 		end
-		-- remove leading zeros from the first chunk
-		local str = tconcat(chunks):gsub("^0+", "")
-		return prefix .. str
-	else
-		-- Digit-at-a-time extraction.
-		local clone = tclone(limbs)
-		local digits: {string} = {}
-		while #clone > 0 do
-			local _, rem = div_by_int(clone, b, true)
-			local d = #rem > 0 and rem[1] or 0
-			tinsert(digits, 1, BASE_LETTERS[d])
-		end
-		return prefix .. tconcat(digits)
+		chunks[idx] = if format then sformat(format, carry) else chunk_to_text(carry, b, digits)
+		idx -= 1
+		cloneLen = strip_zeros(clone, cloneLen)
 	end
+
+	-- remove leading zeros from the first chunk
+	local str = tconcat(chunks):gsub("^0+", "")
+	return prefix .. str
 end
 
 --# BYTES
