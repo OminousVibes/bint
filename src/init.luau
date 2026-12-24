@@ -64,7 +64,7 @@ assert(DEFAULT_BURNIKEL_DISPATCH_THR >= 1, "DEFAULT_BURNIKEL_DISPATCH_THR must b
 assert(DEFAULT_BURNIKEL_LEAF_THR >= 1, "DEFAULT_BURNIKEL_LEAF_THR must be >= 1")
 assert(DEFAULT_BURNIKEL_OFF >= 0, "DEFAULT_BURNIKEL_OFF must be >= 0")
 
-local RADIX_LEN_K   = BASE_POW * math.log10(2)   -- for __len
+local RADIX_LEN_K   = BASE_POW * math.log10(2)   -- decimal digits per limb; for __len and to_sci
 
 --# UPVALUE ALIASES
 
@@ -843,7 +843,7 @@ local function sqrt_limbs_karatsuba(n: {number}): ({number}, {number})
 	local r2 = add_limbs_mut(lshift_limbs(u, m), a0)
 
 	-- q can overshoot by more than 1; keep correcting until r2 - qSq is non-negative.
-	-- Lazy: only allocate ds1 = 2s-1 if correction is actually needed (~50% of inputs).
+	-- Lazy: only allocate cor = 2s-1 if correction is actually needed (~50% of inputs).
 	if lt_abs(r2, qSq) then
 		local one = {1}
 		local two = {2}
@@ -1404,6 +1404,18 @@ function core.mod(a: Bint, b: Bint): Bint
 	return r
 end
 
+--## Trunc Div
+
+--- Compute the truncated-division quotient and remainder.
+--- The quotient rounds toward zero.
+--- @param a The dividend.
+--- @param b The divisor.
+--- @return The quotient and remainder as new Bints.
+--- @raise An error on division by zero.
+function core.tdivmod(a: Bint, b: Bint): (Bint, Bint)
+	return divmod_mode(a, b, false, nil)
+end
+
 --- Compute the truncated-division quotient.
 --- @param a The dividend.
 --- @param b The divisor.
@@ -1422,17 +1434,7 @@ function core.tmod(a: Bint, b: Bint): Bint
 	return r
 end
 
---## Trunc Div
-
---- Compute the truncated-division quotient and remainder.
---- The quotient rounds toward zero.
---- @param a The dividend.
---- @param b The divisor.
---- @return The quotient and remainder as new Bints.
---- @raise An error on division by zero.
-function core.tdivmod(a: Bint, b: Bint): (Bint, Bint)
-	return divmod_mode(a, b, false, nil)
-end
+--## Power / Root
 
 --- Raise a to the power b.
 --- @param a The base.
@@ -2130,7 +2132,7 @@ function algorithms.mul_schoolbook_split(a: Bint, b: Bint): Bint
 end
 
 --- Multiply using the unsplit single-accumulator schoolbook O(n²) algorithm.
---- Only exact for operands where min(#a, #b) <= DEFAULT_MUL_SPLIT_THR (32 limbs) with BASE=2^24.
+--- Only exact for operands where min(#a, #b) <= 32 limbs with BASE=2^24.
 function algorithms.mul_schoolbook_unsplit(a: Bint, b: Bint): Bint
 	return wrap_mul(a, b, mul_limbs_schoolbook_unsplit)
 end
