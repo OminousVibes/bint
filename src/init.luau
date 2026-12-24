@@ -246,13 +246,7 @@ local function bitlen_limbs(limbs: {number}): number
 		return 0
 	end
 
-	local top = limbs[n]
-	local bits = 0
-	while top > 0 do
-		bits += 1
-		top = floor(top / 2)
-	end
-	return (n - 1) * BASE_POW + bits
+	return (n - 1) * BASE_POW + 32 - bit32.countlz(limbs[n])
 end
 
 -- Unsigned magnitude comparison. Returns -1, 0, or 1.
