@@ -2,8 +2,8 @@
 # When bumping lune, run `lune setup` to refresh its type definitions and the alias in .luaurc.
 
 [tools]
-"github:lune-org/lune" = "0.10.4"
-"github:rojo-rbx/rojo" = "7.6.1"
+"github:lune-org/lune" = "0.11.2"
+"github:rojo-rbx/rojo" = "7.8.1"
 
 [settings]
 # Put the versions pinned above ahead of other installs on PATH.
