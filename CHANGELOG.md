@@ -4,6 +4,27 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.4.1] - 2026-12-24
+
+### Changed
+
+- `core.pow` and `^` skip a final squaring whose result was never used. Typically 1.5–2x faster, and about 4x for squaring a 40-limb value.
+- `bint.to_string` and `bint.from_string` convert every base in chunks instead of one digit at a time. Bases 2, 4, 8 and 16 map digits straight onto limbs, so they now take linear time. For an 11-limb value, hex output is about 9x faster and base 36 output about 3x faster.
+- `bint.to_le`, `bint.to_be`, `bint.from_le` and `bint.from_be` use `buffer`. `to_le` is up to about 6x faster, and `from_le` up to about 2x faster. `from_le` is slightly slower for a single limb.
+- Base 10 parsing is up to about 10% slower, and so is base 10 output for very small values.
+- Default dispatch thresholds retuned. Results are unaffected; `tuning.get_thresholds()` returns the new values:
+  - `karatsuba_thr`: 44 → 36
+  - `toom3_thr`: 145 → 128
+  - `burnikel_dispatch_thr`: 98 → 72
+  - `burnikel_leaf_thr`: 98 → 80
+  - `burnikel_off`: 59 → 24
+- `bint.from_string` errors for invalid base 10 input now name the character, for example `invalid character 'x' for base 10`, like other bases. The previous text was `invalid character in decimal string`.
+- Less native code is generated, because the module's top-level code is no longer compiled natively.
+
+### Fixed
+
+- TypeScript: `internals.helpers.strip_zeros` is declared as returning the resulting length, with an optional `len` argument.
+
 ## [0.4.0] - 2026-03-05
 
 ### Added

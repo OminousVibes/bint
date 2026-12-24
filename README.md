@@ -6,9 +6,9 @@ Arbitrary-precision signed integer library for Luau.
 
 `bint` stores integers as little-endian base-`2^24` limbs, so values can grow without fixed-width overflow. It supports idiomatic operators (`+`, `-`, `*`, `//`, `%`, `^`, comparisons), plus a lower-level `core` API with mutating and non-mutating functions.
 
-`v0.4.0` adds a `tuning` API for runtime dispatch control, restructures internals into a clearly-scoped `internals` export, splits the schoolbook multiplication path for better small-operand performance, retunes dispatch thresholds, and fixes Luau strict-mode operator overloads in TypeScript declarations.
+`v0.4.1` makes `pow`, string conversion in bases other than 10, and byte conversion faster, and retunes the default dispatch thresholds. See the [changelog](CHANGELOG.md) for details.
 
-Latest release: `0.4.0`.
+Latest release: `0.4.1`.
 
 ## Features
 
@@ -165,7 +165,7 @@ lune run bench/cmp.luau    # run the comparison
 
 Lower is better. **Bold** marks the fastest library, or several when they are too close to separate: within 5%, or the winner changed between runs. A dash means the benchmark does not cover that case.
 
-Average of two runs at commit `beb84b4` on an Apple M4 with Lune 0.11.2 and native code generation. Expect different numbers on other devices, in Roblox, and in interpreted code.
+Average of two runs of the `v0.4.1` code (commit `beb84b4`) on an Apple M4 with Lune 0.11.2 and native code generation. Expect different numbers on other devices, in Roblox, and in interpreted code.
 
 - helloGMP stores numbers in base 10^7, so decimal text needs almost no conversion. Its byte results use its general base converter.
 - AptInt failed 6 of the 20 correctness checks in `bench/cmp.luau`: all four integer square roots, one large multiplication and one power. Its times for those operations may include wrong results.
