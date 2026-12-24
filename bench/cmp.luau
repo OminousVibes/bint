@@ -2,7 +2,7 @@
 --!nolint
 
 --[[
-  cmp.luau — compare bint, helloGMP, and AptInt
+  cmp.luau — compare bint, helloGMP, AptInt, and BigNum
 
   Usage:
     lune run bench/setup    (once, to download the other libraries)
@@ -13,8 +13,8 @@ local mod = require("../src")
 local benchr_mod = require("../libs/benchr")
 local stdio = require("@lune/stdio")
 
-local loaded, hello_mpz, aptint = pcall(function()
-	return require("./base/helloGMP/hello_mpz"), require("./base/aptint/AptInt")
+local loaded, hello_mpz, aptint, bignum = pcall(function()
+	return require("./base/helloGMP/hello_mpz"), require("./base/aptint/AptInt"), require("./base/BigNum")
 end)
 if not loaded then
 	error(`{hello_mpz}\n\nCould not load the libraries to compare against. Download them with: lune run bench/setup`, 0)
@@ -42,12 +42,17 @@ local GAP_BEFORE_WINNER = "    "
 local LIMB_BASE = 2 ^ 24
 local LOG10_2 = math.log(2) / math.log(10)
 
-local PROFILE_ORDER = { "b", "g", "a" }
+local PROFILE_ORDER = { "b", "g", "a", "n" }
 local PROFILE_LABEL = {
 	b = "bint",
 	g = "hello",
 	a = "apt",
+	n = "bignum",
 }
+
+local ROW_FORMAT = "%-" .. LABEL_WIDTH .. "s"
+	.. string.rep("  %" .. TIME_WIDTH .. "s", #PROFILE_ORDER)
+	.. GAP_BEFORE_WINNER .. "%-" .. WINNER_WIDTH .. "s  %-" .. SPEEDUP_WIDTH .. "s  %-" .. DOMINANCE_WIDTH .. "s"
 
 local ASCII256_ALPHABET = (function()
 	local chars = table.create(256)
@@ -56,6 +61,18 @@ local ASCII256_ALPHABET = (function()
 	end
 	return table.concat(chars)
 end)()
+
+-- BigNum has a fixed width and wraps silently on overflow, so widen it past its default of 32 limbs
+-- when the result needs more. The spare limb holds the sign and carries. Its limbs are base 2^24 like
+-- bint's, but big-endian; copying them skips its parser, which is far too slow for large inputs.
+local function to_bignum(value, result_digits)
+	local width = math.max(32, math.ceil(result_digits / LOG10_2 / 24) + 1)
+	local limbs = table.create(width, 0)
+	for i, limb in ipairs(value.limbs) do
+		limbs[width - i + 1] = limb
+	end
+	return bignum.new(limbs)
+end
 
 local function make_decimal(digits, seed)
 	seed = seed or 0xCAFEBABE
@@ -279,11 +296,12 @@ local function print_score_row(label, results)
 	local winner, runner_up = winner_result(results)
 	local winner_label = if winner then winner.label else "N/A"
 	print(string.format(
-		"%-" .. LABEL_WIDTH .. "s  %" .. TIME_WIDTH .. "s  %" .. TIME_WIDTH .. "s  %" .. TIME_WIDTH .. "s" .. GAP_BEFORE_WINNER .. "%-" .. WINNER_WIDTH .. "s  %-" .. SPEEDUP_WIDTH .. "s  %-" .. DOMINANCE_WIDTH .. "s",
+		ROW_FORMAT,
 		label,
 		score_cell(results, "b"),
 		score_cell(results, "g"),
 		score_cell(results, "a"),
+		score_cell(results, "n"),
 		winner_label,
 		speedup_text(winner, runner_up),
 		dominance_text(results, winner, runner_up)
@@ -300,6 +318,7 @@ local function collect_profiles(config)
 				setup = profile.setup,
 				run = profile.run,
 				arg_count = profile.arg_count or 1,
+				max_n = profile.max_n or math.huge,
 			})
 		end
 	end
@@ -311,13 +330,7 @@ local function collect_profiles(config)
 	return profiles
 end
 
-local function run_matrix(config)
-	local n_values = config.n_values
-	if type(n_values) ~= "table" or #n_values == 0 then
-		error(string.format("benchmark '%s' requires at least one N value", tostring(config.title)))
-	end
-
-	local profiles = collect_profiles(config)
+local function run_group(config, profiles, n_values)
 	local bench_profiles = table.create(#profiles)
 	for i, profile in ipairs(profiles) do
 		bench_profiles[i] = {
@@ -353,8 +366,39 @@ local function run_matrix(config)
 			results[profile.key] = summary
 		end
 
-		local label = if config.label_for_n then config.label_for_n(n, n_index) else config.title
+		local label = if config.label_for_n then config.label_for_n(n) else config.title
 		print_score_row(label, results)
+	end
+end
+
+local function run_matrix(config)
+	local n_values = config.n_values
+	if type(n_values) ~= "table" or #n_values == 0 then
+		error(string.format("benchmark '%s' requires at least one N value", tostring(config.title)))
+	end
+
+	-- Profiles drop out above their max_n, so run each stretch of sizes that shares the same profiles
+	-- as its own group. N only increases, so an equal count means the same profiles.
+	local profiles = collect_profiles(config)
+	local groups = {}
+	for _, n in ipairs(n_values) do
+		local active = {}
+		for _, profile in ipairs(profiles) do
+			if n <= profile.max_n then
+				table.insert(active, profile)
+			end
+		end
+
+		local group = groups[#groups]
+		if group and #group.profiles == #active then
+			table.insert(group.n_values, n)
+		else
+			table.insert(groups, { profiles = active, n_values = { n } })
+		end
+	end
+
+	for _, group in ipairs(groups) do
+		run_group(config, group.profiles, group.n_values)
 	end
 end
 
@@ -437,53 +481,35 @@ local function run_size_fixture_section(config)
 	ensure_increasing_n_values(n_values, config.title)
 	local fixture_kind = config.fixture_kind
 
-	run_matrix({
+	local matrix = {
 		title = config.id or config.prefix,
 		progress_label = config.progress_label or config.prefix,
 		n_values = n_values,
 		label_for_n = config.label_for_n or function(n)
 			return string.format("%-5s N=%-5d", config.prefix, n)
 		end,
-		b = if config.b
-			then {
-				setup = (function()
-					local pickers = make_pickers(n_values, fixture_kind)
-					return function(n)
-						return config.b.setup(next_fixture(pickers, n, fixture_kind), n)
-					end
-				end)(),
-				run = config.b.run,
-				arg_count = config.b.arg_count,
+	}
+	for _, key in ipairs(PROFILE_ORDER) do
+		local profile = config[key]
+		if profile then
+			local pickers = make_pickers(n_values, fixture_kind)
+			matrix[key] = {
+				setup = function(n)
+					return profile.setup(next_fixture(pickers, n, fixture_kind), n)
+				end,
+				run = profile.run,
+				arg_count = profile.arg_count,
+				max_n = profile.max_n,
 			}
-			else nil,
-		g = if config.g
-			then {
-				setup = (function()
-					local pickers = make_pickers(n_values, fixture_kind)
-					return function(n)
-						return config.g.setup(next_fixture(pickers, n, fixture_kind), n)
-					end
-				end)(),
-				run = config.g.run,
-				arg_count = config.g.arg_count,
-			}
-			else nil,
-		a = if config.a
-			then {
-				setup = (function()
-					local pickers = make_pickers(n_values, fixture_kind)
-					return function(n)
-						return config.a.setup(next_fixture(pickers, n, fixture_kind), n)
-					end
-				end)(),
-				run = config.a.run,
-				arg_count = config.a.arg_count,
-			}
-			else nil,
-	})
+		end
+	end
+	run_matrix(matrix)
 end
 
-local function run_binary_size_rows(title, prefix, n_values, b_run, g_run, a_run)
+-- In the helpers below, bignum_config is { run, max_n, result_scale }. max_n keeps one call under about 0.2s,
+-- and result_scale is the size of the result in digits, relative to N.
+
+local function run_binary_size_rows(title, prefix, n_values, b_run, g_run, a_run, bignum_config)
 	run_size_fixture_section({
 		title = title,
 		prefix = prefix,
@@ -516,10 +542,21 @@ local function run_binary_size_rows(title, prefix, n_values, b_run, g_run, a_run
 				arg_count = 2,
 			}
 			else nil,
+		n = if bignum_config
+			then {
+				setup = function(fixture, n)
+					local digits = n * (bignum_config.result_scale or 1)
+					return to_bignum(bint(fixture.dec1), digits), to_bignum(bint(fixture.dec2), digits)
+				end,
+				run = bignum_config.run,
+				arg_count = 2,
+				max_n = bignum_config.max_n,
+			}
+			else nil,
 	})
 end
 
-local function run_unary_decimal_rows(title, prefix, n_values, b_run, g_run, a_run)
+local function run_unary_decimal_rows(title, prefix, n_values, b_run, g_run, a_run, bignum_config)
 	run_size_fixture_section({
 		title = title,
 		prefix = prefix,
@@ -534,10 +571,13 @@ local function run_unary_decimal_rows(title, prefix, n_values, b_run, g_run, a_r
 		a = if a_run then { setup = function(fixture)
 			return fixture.dec1
 		end, run = a_run } else nil,
+		n = if bignum_config then { setup = function(fixture)
+			return fixture.dec1
+		end, run = bignum_config.run, max_n = bignum_config.max_n } else nil,
 	})
 end
 
-local function run_unary_object_rows(title, prefix, n_values, b_run, g_run, a_run)
+local function run_unary_object_rows(title, prefix, n_values, b_run, g_run, a_run, bignum_config)
 	run_size_fixture_section({
 		title = title,
 		prefix = prefix,
@@ -560,6 +600,13 @@ local function run_unary_object_rows(title, prefix, n_values, b_run, g_run, a_ru
 				return aptint.new(fixture.dec1)
 			end,
 			run = a_run,
+		} else nil,
+		n = if bignum_config then {
+			setup = function(fixture, n)
+				return to_bignum(bint(fixture.dec1), n)
+			end,
+			run = bignum_config.run,
+			max_n = bignum_config.max_n,
 		} else nil,
 	})
 end
@@ -597,16 +644,17 @@ print(string.format(
 	math.floor(TOP_PERCENT * 100 + 0.5)
 ))
 print(stdio.style("bold") .. string.format(
-	"%-" .. LABEL_WIDTH .. "s  %" .. TIME_WIDTH .. "s  %" .. TIME_WIDTH .. "s  %" .. TIME_WIDTH .. "s" .. GAP_BEFORE_WINNER .. "%-" .. WINNER_WIDTH .. "s  %-" .. SPEEDUP_WIDTH .. "s  %-" .. DOMINANCE_WIDTH .. "s",
+	ROW_FORMAT,
 	"Operation",
 	"bint",
 	"hello",
 	"Apt",
+	"BigNum",
 	"winner",
 	"speedup",
 	"dom%"
 ) .. stdio.style("reset"))
-print(string.rep("─", LABEL_WIDTH + TIME_WIDTH * 3 + WINNER_WIDTH + SPEEDUP_WIDTH + DOMINANCE_WIDTH + #GAP_BEFORE_WINNER + 10))
+print(string.rep("─", LABEL_WIDTH + (TIME_WIDTH + 2) * #PROFILE_ORDER + WINNER_WIDTH + SPEEDUP_WIDTH + DOMINANCE_WIDTH + #GAP_BEFORE_WINNER + 4))
 
 run_binary_size_rows(
 	"Addition",
@@ -620,7 +668,12 @@ run_binary_size_rows(
 	end,
 	function(lhs, rhs)
 		return lhs + rhs
-	end
+	end,
+	{
+		run = function(lhs, rhs)
+			return lhs + rhs
+		end,
+	}
 )
 
 run_binary_size_rows(
@@ -635,7 +688,12 @@ run_binary_size_rows(
 	end,
 	function(lhs, rhs)
 		return lhs - rhs
-	end
+	end,
+	{
+		run = function(lhs, rhs)
+			return lhs - rhs
+		end,
+	}
 )
 
 -- bint dispatch: schoolbook / Karatsuba / Toom-3 based on the current internals.tuning thresholds
@@ -652,7 +710,14 @@ run_binary_size_rows(
 	end,
 	function(lhs, rhs)
 		return lhs * rhs
-	end
+	end,
+	{
+		run = function(lhs, rhs)
+			return lhs * rhs
+		end,
+		max_n = 16384,
+		result_scale = 2,
+	}
 )
 
 print("\n-- Division")
@@ -676,6 +741,7 @@ do
 			pick_b = make_pool_picker(pool),
 			pick_g = make_pool_picker(pool),
 			pick_a = make_pool_picker(pool),
+			pick_n = make_pool_picker(pool),
 		}
 	end
 
@@ -718,6 +784,17 @@ do
 			end,
 			arg_count = 2,
 		},
+		n = {
+			setup = function(n)
+				local fixture = division_case_by_n[n].pick_n()
+				return to_bignum(bint(fixture.lhs), n), to_bignum(bint(fixture.rhs), n)
+			end,
+			run = function(lhs, rhs)
+				return lhs / rhs
+			end,
+			arg_count = 2,
+			max_n = 1024,
+		},
 	})
 end
 
@@ -733,6 +810,7 @@ do
 	local pick_b = make_pickers(pow_n_values, "pairs")
 	local pick_g = make_pickers(pow_n_values, "pairs")
 	local pick_a = make_pickers(pow_n_values, "pairs")
+	local pick_n = make_pickers(pow_n_values, "pairs")
 
 	run_matrix({
 		title = string.format("pow   a^%-2d", pow_exponent),
@@ -765,6 +843,17 @@ do
 			run = function(base)
 				return base ^ a_exp
 			end,
+		},
+		n = {
+			setup = function(n)
+				local digits = n * pow_exponent
+				return to_bignum(bint(next_fixture(pick_n, n, "pairs").dec1), digits), to_bignum(b_exp, digits)
+			end,
+			run = function(base, exponent)
+				return base ^ exponent
+			end,
+			arg_count = 2,
+			max_n = 1024,
 		},
 	})
 end
@@ -815,7 +904,14 @@ run_unary_decimal_rows(
 	end,
 	function(v)
 		return aptint.new(v)
-	end
+	end,
+	{
+		-- BigNum reads long numbers that start with 5-9 as negative unless a zero comes first.
+		run = function(v)
+			return bignum.new("0" .. v)
+		end,
+		max_n = 64,
+	}
 )
 
 run_unary_object_rows(
@@ -830,7 +926,13 @@ run_unary_object_rows(
 	end,
 	function(v)
 		return v:ToString()
-	end
+	end,
+	{
+		run = function(v)
+			return tostring(v)
+		end,
+		max_n = 1024,
+	}
 )
 
 run_unary_object_rows(
@@ -869,7 +971,13 @@ run_unary_object_rows(
 	function(v)
 		return v:toScientific()
 	end,
-	nil
+	nil,
+	{
+		run = function(v)
+			return v:toScientificNotation()
+		end,
+		max_n = 1024,
+	}
 )
 
 print("\n-- Correctness quick-check")
@@ -948,10 +1056,12 @@ do
 		local got_b = bint.to_string(core.pow(base_b, bint.from_int(case.exp)))
 		local got_g = hello_mpz(base_dec):pow(hello_mpz(exp_dec)):toString()
 		local got_a = (aptint.new(base_dec) ^ aptint.new(case.exp)):ToString()
+		local got_n = tostring(to_bignum(base_b, #expected) ^ to_bignum(bint(exp_dec), #expected))
 
 		check_match("bint ", case.label, got_b, expected, "pow")
 		check_match("hello", case.label, got_g, expected, "pow")
 		check_match("apt  ", case.label, got_a, expected, "pow")
+		check_match("bignum", case.label, got_n, expected, "pow")
 	end
 
 	local function run_mul_case(case)
@@ -966,10 +1076,12 @@ do
 		local got_b = bint.to_string(core.mul(lhs_b, rhs_b))
 		local got_g = (hello_mpz(lhs_dec) * hello_mpz(rhs_dec)):toString()
 		local got_a = (aptint.new(lhs_dec) * aptint.new(rhs_dec)):ToString()
+		local got_n = tostring(to_bignum(lhs_b, #expected) * to_bignum(rhs_b, #expected))
 
 		check_match("bint ", case.label, got_b, expected, "mul")
 		check_match("hello", case.label, got_g, expected, "mul")
 		check_match("apt  ", case.label, got_a, expected, "mul")
+		check_match("bignum", case.label, got_n, expected, "mul")
 	end
 
 	-- Only keep the currently failing isqrt checks.

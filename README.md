@@ -138,7 +138,7 @@ lune run libs/specs --list-tags           # show available tags and counts
 
 ## Benchmarks
 
-`bench/cmp.luau` compares bint with [helloGMP](https://github.com/zenithhhhchannhhhh/helloGMP) and [AptInt](https://github.com/fosterchild1/AptInt). Those libraries are not part of this repository, so download them first.
+`bench/cmp.luau` compares bint with [helloGMP](https://github.com/zenithhhhchannhhhh/helloGMP), [AptInt](https://github.com/fosterchild1/AptInt) and [BigNum](https://github.com/RoStrap/Math/blob/master/BigNum.lua). Those libraries are not part of this repository, so download them first.
 
 ```bash
 lune run bench/setup       # download the other libraries at pinned commits

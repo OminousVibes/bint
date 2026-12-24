@@ -71,6 +71,13 @@ local LIBRARIES: { Library } = {
 			{ from = "src/Modules/Utils.luau", to = "aptint/Modules/Utils.luau" },
 		},
 	},
+	{
+		repo = "RoStrap/Math", -- MIT
+		commit = "4c6a96e63da25ee98362c06bcd79ceb0649db670",
+		files = {
+			{ from = "BigNum.lua", to = "BigNum.luau" },
+		},
+	},
 }
 
 local function download(library: Library, file: File): string
