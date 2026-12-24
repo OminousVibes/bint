@@ -51,12 +51,12 @@ local BASE_MASK                      = 0xFFFFFF              -- BASE - 1
 local BASE_POW                       = 24
 local RADIX_CHUNK                    = 1e8                   -- 10^8; for decimal I/O chunking
 local DEFAULT_MUL_SPLIT_THR          = 33                    -- switch unsplit -> split schoolbook at this min-limb width
-local DEFAULT_KARATSUBA_THR          = 44                    -- switch to Karatsuba (limbs)
-local DEFAULT_TOOM3_THR              = 145                   -- switch to Toom-3 (limbs)
+local DEFAULT_KARATSUBA_THR          = 36                    -- switch to Karatsuba (limbs)
+local DEFAULT_TOOM3_THR              = 128                   -- switch to Toom-3 (limbs)
 local DEFAULT_SQRT_KAR_THR           = 4                     -- Karatsuba sqrt threshold (limbs)
-local DEFAULT_BURNIKEL_DISPATCH_THR  = 98                    -- switch to Burnikel-Ziegler at the top level (limbs)
-local DEFAULT_BURNIKEL_LEAF_THR      = 98                    -- recurse with Burnikel-Ziegler until this divisor width (limbs)
-local DEFAULT_BURNIKEL_OFF           = 59                    -- minimum BZ numerator-denominator offset
+local DEFAULT_BURNIKEL_DISPATCH_THR  = 72                    -- switch to Burnikel-Ziegler at the top level (limbs)
+local DEFAULT_BURNIKEL_LEAF_THR      = 80                    -- recurse with Burnikel-Ziegler until this divisor width (limbs)
+local DEFAULT_BURNIKEL_OFF           = 24                    -- minimum BZ numerator-denominator offset
 
 assert(DEFAULT_MUL_SPLIT_THR <= 33, "DEFAULT_MUL_SPLIT_THR must be <= 33 for exactness with BASE=2^24")
 assert(DEFAULT_SQRT_KAR_THR >= 1, "DEFAULT_SQRT_KAR_THR must be >= 1")

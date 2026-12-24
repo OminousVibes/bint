@@ -977,12 +977,12 @@ return function(t)
 			it("get_thresholds exposes the same config shape and reset_thresholds restores defaults", function()
 				local defaults = tuning.get_thresholds()
 				expect(defaults.mul_split_thr).to.equal(33)
-				expect(defaults.karatsuba_thr).to.equal(44)
-				expect(defaults.toom3_thr).to.equal(145)
+				expect(defaults.karatsuba_thr).to.equal(36)
+				expect(defaults.toom3_thr).to.equal(128)
 				expect(defaults.sqrt_kar_thr).to.equal(4)
-				expect(defaults.burnikel_dispatch_thr).to.equal(98)
-				expect(defaults.burnikel_leaf_thr).to.equal(98)
-				expect(defaults.burnikel_off).to.equal(59)
+				expect(defaults.burnikel_dispatch_thr).to.equal(72)
+				expect(defaults.burnikel_leaf_thr).to.equal(80)
+				expect(defaults.burnikel_off).to.equal(24)
 
 				tuning.set_thresholds({
 					mul_split_thr = 10,
