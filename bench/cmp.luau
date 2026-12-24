@@ -10,6 +10,7 @@
 ]]
 
 local mod = require("../src")
+local benchr_mod = require("../libs/benchr")
 local stdio = require("@lune/stdio")
 
 local loaded, hello_mpz, aptint = pcall(function()
@@ -22,16 +23,32 @@ end
 local bint = mod.bint
 local core = mod.core
 local safe_mul_schoolbook_split = mod.internals.algorithms.mul_schoolbook_split
+local Benchmark = benchr_mod.Benchmark
 
 local BENCH_ROUNDS = 9
 local TOP_PERCENT = 0.25
-local LABEL_WIDTH = 25
+local PREPARE_OPTIONS = {
+	preset = "normal",
+	baseline_k = 1,
+}
+
+local LABEL_WIDTH = 42
 local TIME_WIDTH = 10
 local WINNER_WIDTH = 8
 local SPEEDUP_WIDTH = 12
-local WIN_RATE_WIDTH = 6
+local DOMINANCE_WIDTH = 6
 local GAP_BEFORE_WINNER = "    "
-local blackhole
+
+local LIMB_BASE = 2 ^ 24
+local LOG10_2 = math.log(2) / math.log(10)
+
+local PROFILE_ORDER = { "b", "g", "a" }
+local PROFILE_LABEL = {
+	b = "bint",
+	g = "hello",
+	a = "apt",
+}
+
 local ASCII256_ALPHABET = (function()
 	local chars = table.create(256)
 	for i = 0, 255 do
@@ -55,11 +72,92 @@ local function make_decimal(digits, seed)
 	return table.concat(chars)
 end
 
-local function warmup(n, fn)
-	local count = math.max(1, math.floor(n / 5))
+local function hash_seed(text)
+	local seed = 0x1234ABCD
+	for i = 1, #text do
+		seed = (seed * 131 + string.byte(text, i)) % 2147483648
+	end
+	if seed == 0 then
+		seed = 1
+	end
+	return seed
+end
 
-	for _ = 1, count do
-		blackhole = fn()
+local function make_rng(seed)
+	local state = seed
+	return function(min_value, max_value)
+		state = (1103515245 * state + 12345) % 2147483648
+		if min_value == nil and max_value == nil then
+			return state
+		end
+		if max_value == nil then
+			return (state % min_value) + 1
+		end
+		return min_value + (state % (max_value - min_value + 1))
+	end
+end
+
+local function random_byte_string(rng, min_len, max_len)
+	local len = rng(min_len, max_len)
+	local chars = table.create(len)
+	chars[1] = string.char(rng(1, 255))
+	for i = 2, len do
+		chars[i] = string.char(rng(0, 255))
+	end
+	return table.concat(chars)
+end
+
+local function random_decimal_for_digits(rng, digits)
+	local resolved_digits = math.max(1, math.floor(digits))
+	local chars = table.create(resolved_digits)
+	chars[1] = tostring(rng(1, 9))
+	for i = 2, resolved_digits do
+		chars[i] = tostring(rng(0, 9))
+	end
+	return table.concat(chars)
+end
+
+local function random_byte_string_for_digits(rng, digits)
+	local approx_bytes = math.max(1, digits * LOG10_2 / 8)
+	local min_len = math.max(1, math.floor(approx_bytes * 0.95))
+	local max_len = math.max(min_len, math.ceil(approx_bytes * 1.05))
+	return random_byte_string(rng, min_len, max_len)
+end
+
+local function pool_size_for_digits(max_digits)
+	if max_digits <= 20 then
+		return 128
+	end
+	if max_digits <= 250 then
+		return 64
+	end
+	if max_digits <= 2_500 then
+		return 32
+	end
+	if max_digits <= 12_000 then
+		return 16
+	end
+	return 8
+end
+
+local function build_pool(seed_label, count, make_fixture)
+	local rng = make_rng(hash_seed(seed_label))
+	local pool = table.create(count)
+	for i = 1, count do
+		pool[i] = make_fixture(rng, i)
+	end
+	return pool
+end
+
+local function make_pool_picker(pool)
+	local index = 0
+	local count = #pool
+	return function()
+		index += 1
+		if index > count then
+			index = 1
+		end
+		return pool[index]
 	end
 end
 
@@ -68,11 +166,9 @@ local function score_rounds(rounds)
 	table.sort(sorted)
 	local keep = math.max(1, math.ceil(#sorted * TOP_PERCENT))
 	local sum = 0
-
 	for i = 1, keep do
 		sum += sorted[i]
 	end
-
 	return {
 		best = sorted[1],
 		score = sum / keep,
@@ -86,14 +182,12 @@ local function format_duration(seconds)
 	local function format_sig(value, unit_scale, unit)
 		local scaled = value * unit_scale
 		local abs_scaled = math.abs(scaled)
-
 		if abs_scaled == 0 then
 			return "0" .. unit
 		end
 
 		local digits = math.floor(math.log10(abs_scaled)) + 1
 		local decimals = math.max(0, 4 - digits)
-
 		return string.format("%." .. tostring(decimals) .. "f%s", scaled, unit)
 	end
 
@@ -112,15 +206,15 @@ end
 
 local function winner_result(results)
 	local ranked = {}
-
-	if results.b then
-		table.insert(ranked, { key = "b", label = "bint", score = results.b.score })
-	end
-	if results.g then
-		table.insert(ranked, { key = "g", label = "hello", score = results.g.score })
-	end
-	if results.a then
-		table.insert(ranked, { key = "a", label = "apt", score = results.a.score })
+	for _, key in ipairs(PROFILE_ORDER) do
+		local result = results[key]
+		if result then
+			table.insert(ranked, {
+				key = key,
+				label = PROFILE_LABEL[key],
+				score = result.score,
+			})
+		end
 	end
 
 	table.sort(ranked, function(left, right)
@@ -134,32 +228,35 @@ local function speedup_text(winner, runner_up)
 	if not runner_up then
 		return "N/A"
 	end
-
 	return string.format("×%.2f", runner_up.score / winner.score)
 end
 
-local function format_win_rate(results, benches, winner)
+local function dominance_text(results, winner, runner_up)
+	if not runner_up then
+		return "N/A"
+	end
+
+	local win_samples = results[winner.key].samples
+	local lose_samples = results[runner_up.key].samples
+	local total = #win_samples * #lose_samples
+	if total <= 0 then
+		return "N/A"
+	end
+
 	local wins = 0
-
-	for round = 1, BENCH_ROUNDS do
-		local best_key = benches[1].key
-		local best_time = results[best_key].samples[round]
-
-		for i = 2, #benches do
-			local key = benches[i].key
-			local time = results[key].samples[round]
-			if time < best_time then
-				best_key = key
-				best_time = time
+	local ties = 0
+	for _, left in ipairs(win_samples) do
+		for _, right in ipairs(lose_samples) do
+			if left < right then
+				wins += 1
+			elseif left == right then
+				ties += 1
 			end
-		end
-
-		if best_key == winner.key then
-			wins += 1
 		end
 	end
 
-	return string.format("%d/%d", wins, BENCH_ROUNDS)
+	local dominance = ((wins + ties * 0.5) / total) * 100
+	return string.format("%.1f%%", dominance)
 end
 
 local function score_cell(results, key)
@@ -167,7 +264,6 @@ local function score_cell(results, key)
 	if not result then
 		return "N/A"
 	end
-
 	return format_duration(result.score)
 end
 
@@ -179,438 +275,599 @@ local function clear_progress()
 	stdio.write("\r" .. string.rep(" ", 120) .. "\r")
 end
 
-local function size_short_label(spec)
-	local labels = {
-		tiny = "XS",
-		small = "S",
-		medium = "M",
-		large = "L",
-		xlarge = "XL",
-		xxlarge = "XXL",
-	}
-
-	return labels[spec.key] or spec.label
-end
-
-local function row(label, n_iter, bfn, gfn, afn)
-	local benches = {}
-	if bfn then
-		table.insert(benches, { key = "b", fn = bfn })
-	end
-	if gfn then
-		table.insert(benches, { key = "g", fn = gfn })
-	end
-	if afn then
-		table.insert(benches, { key = "a", fn = afn })
-	end
-
-	local results = {}
-	for _, bench_def in ipairs(benches) do
-		results[bench_def.key] = { score = math.huge, best = math.huge }
-		warmup(n_iter, bench_def.fn)
-	end
-
-	for round = 1, BENCH_ROUNDS do
-		show_progress(label, round)
-		local offset = (round - 1) % #benches
-		for i = 1, #benches do
-			local bench_def = benches[((i + offset - 1) % #benches) + 1]
-			local t0 = os.clock()
-			for _ = 1, n_iter do
-				blackhole = bench_def.fn()
-			end
-			local per_iter = (os.clock() - t0) / n_iter
-			local result = results[bench_def.key]
-			result.samples = result.samples or table.create(BENCH_ROUNDS)
-			result.samples[round] = per_iter
-		end
-	end
-
-	for _, bench_def in ipairs(benches) do
-		local summary = score_rounds(results[bench_def.key].samples)
-		summary.samples = results[bench_def.key].samples
-		results[bench_def.key] = summary
-	end
-
+local function print_score_row(label, results)
 	local winner, runner_up = winner_result(results)
-
-	clear_progress()
+	local winner_label = if winner then winner.label else "N/A"
 	print(string.format(
-		"%-" .. LABEL_WIDTH .. "s  %" .. TIME_WIDTH .. "s  %" .. TIME_WIDTH .. "s  %" .. TIME_WIDTH .. "s" .. GAP_BEFORE_WINNER .. "%-" .. WINNER_WIDTH .. "s  %-" .. SPEEDUP_WIDTH .. "s  %-" .. WIN_RATE_WIDTH .. "s",
+		"%-" .. LABEL_WIDTH .. "s  %" .. TIME_WIDTH .. "s  %" .. TIME_WIDTH .. "s  %" .. TIME_WIDTH .. "s" .. GAP_BEFORE_WINNER .. "%-" .. WINNER_WIDTH .. "s  %-" .. SPEEDUP_WIDTH .. "s  %-" .. DOMINANCE_WIDTH .. "s",
 		label,
 		score_cell(results, "b"),
 		score_cell(results, "g"),
 		score_cell(results, "a"),
-		winner.label,
+		winner_label,
 		speedup_text(winner, runner_up),
-		format_win_rate(results, benches, winner)
+		dominance_text(results, winner, runner_up)
 	))
 end
 
-local sizes = {
-	{
-		key = "tiny",
-		label = "tiny",
-		display_digits = "9",
-		lhs = "123456789",
-		rhs = "987654321",
-		iters = { add = 10000, sub = 10000, mul = 10000, parse = 5000, format = 10000, scientific = 10000, isqrt = 5000 },
-	},
-	{
-		key = "small",
-		label = "small",
-		display_digits = "18",
-		lhs = "123456789012345678",
-		rhs = "987654321098765432",
-		iters = { add = 5000, sub = 5000, mul = 5000, parse = 2000, format = 5000, scientific = 5000, isqrt = 1000 },
-	},
-	{
-		key = "medium",
-		label = "medium",
-		display_digits = "200",
-		lhs = make_decimal(200, 0x11111111),
-		rhs = make_decimal(200, 0x22222222),
-		iters = { add = 2000, sub = 2000, mul = 200, parse = 500, format = 2000, scientific = 2000, isqrt = 8, endian_parse = 500, endian_format = 1000 },
-	},
-	{
-		key = "large",
-		label = "large",
-		display_digits = "2000",
-		lhs = make_decimal(2000, 0x33333333),
-		rhs = make_decimal(2000, 0x44444444),
-		iters = { add = 500, sub = 500, mul = 10, parse = 50, format = 200, scientific = 200, isqrt = 1, endian_parse = 50, endian_format = 50 },
-	},
-	{
-		key = "xlarge",
-		label = "xlarge",
-		display_digits = "10k",
-		lhs = make_decimal(10000, 0x55555555),
-		rhs = make_decimal(10000, 0x66666666),
-		iters = { parse = 10, format = 20, scientific = 20, endian_parse = 2, endian_format = 1 },
-	},
-	{
-		key = "xxlarge",
-		label = "xxlarge",
-		display_digits = "50k",
-		lhs = make_decimal(50000, 0x77777777),
-		rhs = make_decimal(50000, 0x88888888),
-		iters = { add = 10, sub = 10, mul = 1, parse = 2, format = 2, scientific = 5, endian_parse = 1, endian_format = 1 },
-	},
-}
+local function collect_profiles(config)
+	local profiles = {}
+	for _, key in ipairs(PROFILE_ORDER) do
+		local profile = config[key]
+		if profile then
+			table.insert(profiles, {
+				key = key,
+				setup = profile.setup,
+				run = profile.run,
+				arg_count = profile.arg_count or 1,
+			})
+		end
+	end
 
-local size_by_key = {}
-local values = {}
-for _, spec in ipairs(sizes) do
-	size_by_key[spec.key] = spec
-	values[spec.key] = {
-		dec1 = spec.lhs,
-		dec2 = spec.rhs,
-		b = { a = bint(spec.lhs), c = bint(spec.rhs) },
-		g = { a = hello_mpz(spec.lhs), c = hello_mpz(spec.rhs) },
-		a = { a = aptint.new(spec.lhs), c = aptint.new(spec.rhs) },
-	}
+	if #profiles == 0 then
+		error(string.format("benchmark '%s' requires at least one profile", tostring(config.title)))
+	end
+
+	return profiles
 end
 
-for _, key in ipairs({ "medium", "large", "xlarge", "xxlarge" }) do
-	local entry = values[key]
-	entry.be = {
-		b = bint.to_be(entry.b.a, true),
-		g = entry.g.a:toBase(256, ASCII256_ALPHABET),
-	}
-end
+local function run_matrix(config)
+	local n_values = config.n_values
+	if type(n_values) ~= "table" or #n_values == 0 then
+		error(string.format("benchmark '%s' requires at least one N value", tostring(config.title)))
+	end
 
-local function size_label(prefix, spec)
-	return string.format("%-5s %-2s (~%s)", prefix, size_short_label(spec), spec.display_digits)
-end
+	local profiles = collect_profiles(config)
+	local bench_profiles = table.create(#profiles)
+	for i, profile in ipairs(profiles) do
+		bench_profiles[i] = {
+			name = profile.key,
+			setup = profile.setup,
+			run = profile.run,
+			arg_count = profile.arg_count,
+			subtract_baseline = true,
+		}
+	end
 
-local function run_size_rows(title, prefix, keys, iter_key, bfn, gfn, afn)
-	print("\n-- " .. title)
+	local bench = Benchmark.new({
+		title = config.title,
+		n_values = n_values,
+		randomize_n_order = false,
+		profiles = bench_profiles,
+	})
+	bench:prepare(config.prepare_options or PREPARE_OPTIONS)
 
-	for _, key in ipairs(keys) do
-		local spec = size_by_key[key]
-		local entry = values[key]
+	local progress_label = config.progress_label or config.title
+	for round = 1, BENCH_ROUNDS do
+		show_progress(progress_label, round)
+		bench:run()
+	end
+	clear_progress()
 
-		row(
-			size_label(prefix, spec),
-			spec.iters[iter_key],
-			bfn and function()
-				return bfn(entry)
-			end or nil,
-			gfn and function()
-				return gfn(entry)
-			end or nil,
-			afn and function()
-				return afn(entry)
-			end or nil
-		)
+	for n_index, n in ipairs(n_values) do
+		local results = {}
+		for _, profile in ipairs(profiles) do
+			local samples = bench:get_samples(profile.key, n_index)
+			local summary = score_rounds(samples)
+			summary.samples = samples
+			results[profile.key] = summary
+		end
+
+		local label = if config.label_for_n then config.label_for_n(n, n_index) else config.title
+		print_score_row(label, results)
 	end
 end
 
+local DIGIT_N_VALUES = { 1, 16, 64, 256, 1024, 4096, 16384, 32768 }
+local ISQRT_N_VALUES = { 1, 16, 64, 256, 1024, 4096, 16384, 32768 }
+local POW_N_VALUES = { 1, 16, 64, 256, 1024, 4096 }
+local DIVISION_N_VALUES = { 4, 64, 256, 1024, 4096, 16384, 32768 }
+local BYTE_N_VALUES = { 4, 64, 256, 1024, 4096, 16384, 32768}
+
+local function ensure_increasing_n_values(n_values, label)
+	if type(n_values) ~= "table" or #n_values == 0 then
+		error(string.format("%s requires a non-empty n_values array", tostring(label)))
+	end
+
+	for i, n in ipairs(n_values) do
+		if type(n) ~= "number" or n ~= n then
+			error(string.format("%s has invalid N at index %d", tostring(label), i))
+		end
+		local resolved = math.floor(n)
+		if resolved < 1 then
+			error(string.format("%s has non-positive N at index %d", tostring(label), i))
+		end
+		if i > 1 and resolved <= n_values[i - 1] then
+			error(string.format("%s n_values must be strictly increasing (index %d)", tostring(label), i))
+		end
+	end
+end
+
+local FIXTURES_BY_DIGITS = {}
+local function fixtures_for_digits(digits)
+	local resolved_digits = math.floor(digits)
+	local cached = FIXTURES_BY_DIGITS[resolved_digits]
+	if cached then
+		return cached
+	end
+
+	local decimal_pool_size = pool_size_for_digits(resolved_digits)
+	local pair_pool = build_pool("pairs:d" .. tostring(resolved_digits), decimal_pool_size, function(rng)
+		return {
+			dec1 = random_decimal_for_digits(rng, resolved_digits),
+			dec2 = random_decimal_for_digits(rng, resolved_digits),
+		}
+	end)
+
+	local byte_pool_size = math.max(4, math.floor(decimal_pool_size / 2))
+	local byte_pool = build_pool("bytes:d" .. tostring(resolved_digits), byte_pool_size, function(rng)
+		return {
+			be = random_byte_string_for_digits(rng, resolved_digits),
+		}
+	end)
+
+	local created = {
+		pairs = pair_pool,
+		bytes = byte_pool,
+	}
+	FIXTURES_BY_DIGITS[resolved_digits] = created
+	return created
+end
+
+local function make_pickers(n_values, fixture_kind)
+	local pickers = {}
+	for _, n in ipairs(n_values) do
+		pickers[n] = make_pool_picker(fixtures_for_digits(n)[fixture_kind])
+	end
+	return pickers
+end
+
+local function next_fixture(pickers, n, fixture_kind)
+	local pick = pickers[n]
+	if not pick then
+		error(string.format("missing %s fixtures for N=%s", fixture_kind, tostring(n)))
+	end
+	return pick()
+end
+
+local function run_size_fixture_section(config)
+	print("\n-- " .. config.title)
+
+	local n_values = config.n_values
+	ensure_increasing_n_values(n_values, config.title)
+	local fixture_kind = config.fixture_kind
+
+	run_matrix({
+		title = config.id or config.prefix,
+		progress_label = config.progress_label or config.prefix,
+		n_values = n_values,
+		label_for_n = config.label_for_n or function(n)
+			return string.format("%-5s N=%-5d", config.prefix, n)
+		end,
+		b = if config.b
+			then {
+				setup = (function()
+					local pickers = make_pickers(n_values, fixture_kind)
+					return function(n)
+						return config.b.setup(next_fixture(pickers, n, fixture_kind), n)
+					end
+				end)(),
+				run = config.b.run,
+				arg_count = config.b.arg_count,
+			}
+			else nil,
+		g = if config.g
+			then {
+				setup = (function()
+					local pickers = make_pickers(n_values, fixture_kind)
+					return function(n)
+						return config.g.setup(next_fixture(pickers, n, fixture_kind), n)
+					end
+				end)(),
+				run = config.g.run,
+				arg_count = config.g.arg_count,
+			}
+			else nil,
+		a = if config.a
+			then {
+				setup = (function()
+					local pickers = make_pickers(n_values, fixture_kind)
+					return function(n)
+						return config.a.setup(next_fixture(pickers, n, fixture_kind), n)
+					end
+				end)(),
+				run = config.a.run,
+				arg_count = config.a.arg_count,
+			}
+			else nil,
+	})
+end
+
+local function run_binary_size_rows(title, prefix, n_values, b_run, g_run, a_run)
+	run_size_fixture_section({
+		title = title,
+		prefix = prefix,
+		n_values = n_values,
+		fixture_kind = "pairs",
+		b = if b_run
+			then {
+				setup = function(fixture)
+					return bint(fixture.dec1), bint(fixture.dec2)
+				end,
+				run = b_run,
+				arg_count = 2,
+			}
+			else nil,
+		g = if g_run
+			then {
+				setup = function(fixture)
+					return hello_mpz(fixture.dec1), hello_mpz(fixture.dec2)
+				end,
+				run = g_run,
+				arg_count = 2,
+			}
+			else nil,
+		a = if a_run
+			then {
+				setup = function(fixture)
+					return aptint.new(fixture.dec1), aptint.new(fixture.dec2)
+				end,
+				run = a_run,
+				arg_count = 2,
+			}
+			else nil,
+	})
+end
+
+local function run_unary_decimal_rows(title, prefix, n_values, b_run, g_run, a_run)
+	run_size_fixture_section({
+		title = title,
+		prefix = prefix,
+		n_values = n_values,
+		fixture_kind = "pairs",
+		b = if b_run then { setup = function(fixture)
+			return fixture.dec1
+		end, run = b_run } else nil,
+		g = if g_run then { setup = function(fixture)
+			return fixture.dec1
+		end, run = g_run } else nil,
+		a = if a_run then { setup = function(fixture)
+			return fixture.dec1
+		end, run = a_run } else nil,
+	})
+end
+
+local function run_unary_object_rows(title, prefix, n_values, b_run, g_run, a_run)
+	run_size_fixture_section({
+		title = title,
+		prefix = prefix,
+		n_values = n_values,
+		fixture_kind = "pairs",
+		b = if b_run then {
+			setup = function(fixture)
+				return bint(fixture.dec1)
+			end,
+			run = b_run,
+		} else nil,
+		g = if g_run then {
+			setup = function(fixture)
+				return hello_mpz(fixture.dec1)
+			end,
+			run = g_run,
+		} else nil,
+		a = if a_run then {
+			setup = function(fixture)
+				return aptint.new(fixture.dec1)
+			end,
+			run = a_run,
+		} else nil,
+	})
+end
+
+local function run_unary_bytes_rows(title, prefix, n_values, b_run, g_run, a_run)
+	run_size_fixture_section({
+		title = title,
+		prefix = prefix,
+		n_values = n_values,
+		fixture_kind = "bytes",
+		b = if b_run then {
+			setup = function(fixture)
+				return fixture.be
+			end,
+			run = b_run,
+		} else nil,
+		g = if g_run then {
+			setup = function(fixture)
+				return fixture.be
+			end,
+			run = g_run,
+		} else nil,
+		a = if a_run then {
+			setup = function(fixture)
+				return fixture.be
+			end,
+			run = a_run,
+		} else nil,
+	})
+end
+
 print(string.format(
-	"Scoring: %d rounds, %d%% fastest rounds averaged; execution order rotates each round.\n",
+	"Scoring: %d rounds, %d%% fastest rounds averaged. N = base-10 digit count.\n",
 	BENCH_ROUNDS,
 	math.floor(TOP_PERCENT * 100 + 0.5)
 ))
 print(stdio.style("bold") .. string.format(
-	"%-" .. LABEL_WIDTH .. "s  %" .. TIME_WIDTH .. "s  %" .. TIME_WIDTH .. "s  %" .. TIME_WIDTH .. "s" .. GAP_BEFORE_WINNER .. "%-" .. WINNER_WIDTH .. "s  %-" .. SPEEDUP_WIDTH .. "s  %-" .. WIN_RATE_WIDTH .. "s",
+	"%-" .. LABEL_WIDTH .. "s  %" .. TIME_WIDTH .. "s  %" .. TIME_WIDTH .. "s  %" .. TIME_WIDTH .. "s" .. GAP_BEFORE_WINNER .. "%-" .. WINNER_WIDTH .. "s  %-" .. SPEEDUP_WIDTH .. "s  %-" .. DOMINANCE_WIDTH .. "s",
 	"Operation",
 	"bint",
 	"hello",
 	"Apt",
 	"winner",
 	"speedup",
-	"win%"
+	"dom%"
 ) .. stdio.style("reset"))
-print(string.rep("─", LABEL_WIDTH + TIME_WIDTH * 3 + WINNER_WIDTH + SPEEDUP_WIDTH + WIN_RATE_WIDTH + #GAP_BEFORE_WINNER + 10))
+print(string.rep("─", LABEL_WIDTH + TIME_WIDTH * 3 + WINNER_WIDTH + SPEEDUP_WIDTH + DOMINANCE_WIDTH + #GAP_BEFORE_WINNER + 10))
 
-run_size_rows(
+run_binary_size_rows(
 	"Addition",
 	"add",
-	{ "tiny", "small", "medium", "large", "xxlarge" },
-	"add",
-	function(v)
-		return v.b.a + v.b.c
+	DIGIT_N_VALUES,
+	function(lhs, rhs)
+		return lhs + rhs
 	end,
-	function(v)
-		return v.g.a + v.g.c
+	function(lhs, rhs)
+		return lhs + rhs
 	end,
-	function(v)
-		return v.a.a + v.a.c
+	function(lhs, rhs)
+		return lhs + rhs
 	end
 )
 
-run_size_rows(
+run_binary_size_rows(
 	"Subtraction",
 	"sub",
-	{ "tiny", "small", "medium", "large", "xxlarge" },
-	"sub",
-	function(v)
-		return v.b.a - v.b.c
+	DIGIT_N_VALUES,
+	function(lhs, rhs)
+		return lhs - rhs
 	end,
-	function(v)
-		return v.g.a - v.g.c
+	function(lhs, rhs)
+		return lhs - rhs
 	end,
-	function(v)
-		return v.a.a - v.a.c
+	function(lhs, rhs)
+		return lhs - rhs
 	end
 )
 
 -- bint dispatch: schoolbook / Karatsuba / Toom-3 based on the current internals.tuning thresholds
 -- helloGMP dispatch: small -> schoolbook, <=10 -> comba, <=40 -> comba, >40 -> Karatsuba
-run_size_rows(
+run_binary_size_rows(
 	"Multiplication",
 	"mul",
-	{ "tiny", "small", "medium", "large", "xxlarge" },
-	"mul",
-	function(v)
-		return v.b.a * v.b.c
+	DIGIT_N_VALUES,
+	function(lhs, rhs)
+		return lhs * rhs
 	end,
-	function(v)
-		return v.g.a * v.g.c
+	function(lhs, rhs)
+		return lhs * rhs
 	end,
-	function(v)
-		return v.a.a * v.a.c
+	function(lhs, rhs)
+		return lhs * rhs
 	end
 )
 
 print("\n-- Division")
-row(
-	"div   XXL/XL (~50k/~10k)",
-	2,
-	function()
-		return core.idiv(values.xxlarge.b.a, values.xlarge.b.a)
-	end,
-	function()
-		local q, _ = hello_mpz.divmod(values.xxlarge.g.a, values.xlarge.g.a)
-		return q
-	end,
-	function()
-		return values.xxlarge.a.a / values.xlarge.a.a
+do
+	local division_n_values = DIVISION_N_VALUES
+	ensure_increasing_n_values(division_n_values, "Division")
+	local division_case_by_n = {}
+
+	for _, lhs_digits in ipairs(division_n_values) do
+		local rhs_digits = math.max(1, math.floor(lhs_digits / 4))
+		local pool = build_pool("div:d" .. tostring(lhs_digits), math.max(4, pool_size_for_digits(lhs_digits)), function(rng)
+			return {
+				lhs = random_decimal_for_digits(rng, lhs_digits),
+				rhs = random_decimal_for_digits(rng, rhs_digits),
+			}
+		end)
+
+		division_case_by_n[lhs_digits] = {
+			lhs_digits = lhs_digits,
+			rhs_digits = rhs_digits,
+			pick_b = make_pool_picker(pool),
+			pick_g = make_pool_picker(pool),
+			pick_a = make_pool_picker(pool),
+		}
 	end
-)
-row(
-	"div   XL/L (~10k/~2k)",
-	25,
-	function()
-		return core.idiv(values.xlarge.b.a, values.large.b.a)
-	end,
-	function()
-		local q, _ = hello_mpz.divmod(values.xlarge.g.a, values.large.g.a)
-		return q
-	end,
-	function()
-		return values.xlarge.a.a / values.large.a.a
-	end
-)
-row(
-	"div   L/M (~2k/~200)",
-	200,
-	function()
-		return core.idiv(values.large.b.a, values.medium.b.a)
-	end,
-	function()
-		local q, _ = hello_mpz.divmod(values.large.g.a, values.medium.g.a)
-		return q
-	end,
-	function()
-		return values.large.a.a / values.medium.a.a
-	end
-)
-row(
-	"div   L/S (~2k/~18)",
-	500,
-	function()
-		return core.idiv(values.large.b.a, values.small.b.a)
-	end,
-	function()
-		local q, _ = hello_mpz.divmod(values.large.g.a, values.small.g.a)
-		return q
-	end,
-	function()
-		return values.large.a.a / values.small.a.a
-	end
-)
-row(
-	"div   M/XS (~200/~9)",
-	1500,
-	function()
-		return core.idiv(values.medium.b.a, values.tiny.b.a)
-	end,
-	function()
-		local q, _ = hello_mpz.divmod(values.medium.g.a, values.tiny.g.a)
-		return q
-	end,
-	function()
-		return values.medium.a.a / values.tiny.a.a
-	end
-)
+
+	run_matrix({
+		title = "div",
+		progress_label = "div",
+		n_values = division_n_values,
+		label_for_n = function(n)
+			local info = division_case_by_n[n]
+			return string.format("div   N=%-5d (%d/%d dig)", n, info.lhs_digits, info.rhs_digits)
+		end,
+		b = {
+			setup = function(n)
+				local fixture = division_case_by_n[n].pick_b()
+				return bint(fixture.lhs), bint(fixture.rhs)
+			end,
+			run = function(lhs, rhs)
+				return core.idiv(lhs, rhs)
+			end,
+			arg_count = 2,
+		},
+		g = {
+			setup = function(n)
+				local fixture = division_case_by_n[n].pick_g()
+				return hello_mpz(fixture.lhs), hello_mpz(fixture.rhs)
+			end,
+			run = function(lhs, rhs)
+				local q, _ = hello_mpz.divmod(lhs, rhs)
+				return q
+			end,
+			arg_count = 2,
+		},
+		a = {
+			setup = function(n)
+				local fixture = division_case_by_n[n].pick_a()
+				return aptint.new(fixture.lhs), aptint.new(fixture.rhs)
+			end,
+			run = function(lhs, rhs)
+				return lhs / rhs
+			end,
+			arg_count = 2,
+		},
+	})
+end
 
 print("\n-- Exponentiation (a^n)")
-local pow_exponents = { 5, 10, 30, 60 }
-local pow_iters = { [5] = 1000, [10] = 500, [30] = 50, [60] = 10 }
-local pow_labels = { [5] = "~90 dig", [10] = "~180 dig", [30] = "~540 dig", [60] = "~1080 dig" }
-local pow_base = {
-	b = values.small.b.a,
-	g = values.small.g.a,
-	a = values.small.a.a,
-}
-local pow_exp = { b = {}, g = {}, a = {} }
+do
+	local pow_exponent = 10
+	local pow_n_values = POW_N_VALUES
+	ensure_increasing_n_values(pow_n_values, "Exponentiation")
+	local pow_exp_text = tostring(pow_exponent)
+	local b_exp = bint(pow_exp_text)
+	local g_exp = hello_mpz(pow_exp_text)
+	local a_exp = aptint.new(pow_exp_text)
+	local pick_b = make_pickers(pow_n_values, "pairs")
+	local pick_g = make_pickers(pow_n_values, "pairs")
+	local pick_a = make_pickers(pow_n_values, "pairs")
 
-for _, exp in ipairs(pow_exponents) do
-	pow_exp.b[exp] = bint(tostring(exp))
-	pow_exp.g[exp] = hello_mpz(tostring(exp))
-	pow_exp.a[exp] = aptint.new(tostring(exp))
+	run_matrix({
+		title = string.format("pow   a^%-2d", pow_exponent),
+		progress_label = string.format("pow^%d", pow_exponent),
+		n_values = pow_n_values,
+		label_for_n = function(n)
+			local out_digits = n * pow_exponent
+			return string.format("pow   a^%-2d N=%-5d (~%d dig)", pow_exponent, n, out_digits)
+		end,
+		b = {
+			setup = function(n)
+				return bint(next_fixture(pick_b, n, "pairs").dec1)
+			end,
+			run = function(base)
+				return core.pow(base, b_exp)
+			end,
+		},
+		g = {
+			setup = function(n)
+				return hello_mpz(next_fixture(pick_g, n, "pairs").dec1)
+			end,
+			run = function(base)
+				return base:pow(g_exp)
+			end,
+		},
+		a = {
+			setup = function(n)
+				return aptint.new(next_fixture(pick_a, n, "pairs").dec1)
+			end,
+			run = function(base)
+				return base ^ a_exp
+			end,
+		},
+	})
 end
 
-for _, exp in ipairs(pow_exponents) do
-	row(
-		string.format("pow   a^%-2d   (%s)", exp, pow_labels[exp]),
-		pow_iters[exp],
-		function()
-			return core.pow(pow_base.b, pow_exp.b[exp])
+run_size_fixture_section({
+	title = "Integer square root",
+	prefix = "isqrt",
+	n_values = ISQRT_N_VALUES,
+	fixture_kind = "pairs",
+	b = {
+		setup = function(fixture)
+			local a = bint(fixture.dec1)
+			return a * a
 		end,
-		function()
-			return pow_base.g:pow(pow_exp.g[exp])
+		run = function(value)
+			return core.sqrt(value)
 		end,
-		function()
-			return pow_base.a ^ pow_exp.a[exp]
-		end
-	)
-end
+	},
+	g = {
+		setup = function(fixture)
+			local a = hello_mpz(fixture.dec1)
+			return a * a
+		end,
+		run = function(value)
+			return value:isqrt()
+		end,
+	},
+	a = {
+		setup = function(fixture)
+			local a = aptint.new(fixture.dec1)
+			return a * a
+		end,
+		run = function(value)
+			return value:sqrt()
+		end,
+	},
+})
 
-print("\n-- Integer square root")
-for _, key in ipairs({ "tiny", "small", "medium", "large" }) do
-	local spec = size_by_key[key]
-	local entry = values[key]
-	local bsq = entry.b.a * entry.b.a
-	local gsq = entry.g.a * entry.g.a
-	local asq = entry.a.a * entry.a.a
-
-	row(
-		string.format("isqrt %-2s^2 (~%s)", size_short_label(spec), spec.display_digits),
-		spec.iters.isqrt,
-		function()
-			return core.sqrt(bsq)
-		end,
-		function()
-			return gsq:isqrt()
-		end,
-		function()
-			return asq:sqrt()
-		end
-	)
-end
-
-run_size_rows(
+run_unary_decimal_rows(
 	"String -> bigint  (from_string)",
 	"parse",
-	{ "tiny", "small", "medium", "large", "xlarge", "xxlarge" },
-	"parse",
+	DIGIT_N_VALUES,
 	function(v)
-		return bint(v.dec1)
+		return bint(v)
 	end,
 	function(v)
-		return hello_mpz(v.dec1)
+		return hello_mpz(v)
 	end,
 	function(v)
-		return aptint.new(v.dec1)
+		return aptint.new(v)
 	end
 )
 
-run_size_rows(
+run_unary_object_rows(
 	"bigint -> string  (base 10)",
 	"format",
-	{ "tiny", "small", "medium", "large", "xlarge", "xxlarge" },
-	"format",
+	DIGIT_N_VALUES,
 	function(v)
-		return bint.to_string(v.b.a)
+		return bint.to_string(v)
 	end,
 	function(v)
-		return v.g.a:toString()
+		return v:toString()
 	end,
 	function(v)
-		return v.a.a:ToString()
+		return v:ToString()
 	end
 )
 
-run_size_rows(
+run_unary_object_rows(
 	"bigint -> bytes  (big-endian)",
 	"to_be",
-	{ "medium", "large", "xlarge" },
-	"endian_format",
+	BYTE_N_VALUES,
 	function(v)
-		return bint.to_be(v.b.a, true)
+		return bint.to_be(v, true)
 	end,
 	function(v)
-		return v.g.a:toBase(256, ASCII256_ALPHABET)
+		return v:toBase(256, ASCII256_ALPHABET)
 	end,
 	nil
 )
 
-run_size_rows(
+run_unary_bytes_rows(
 	"bytes -> bigint  (big-endian)",
 	"from_be",
-	{ "medium", "large", "xlarge" },
-	"endian_parse",
+	BYTE_N_VALUES,
 	function(v)
-		return bint.from_be(v.be.b)
+		return bint.from_be(v)
 	end,
 	function(v)
-		return hello_mpz.fromBase(v.be.g, 256, ASCII256_ALPHABET)
+		return hello_mpz.fromBase(v, 256, ASCII256_ALPHABET)
 	end,
 	nil
 )
 
-run_size_rows(
+run_unary_object_rows(
 	"to sci (lossy)",
 	"sci",
-	{ "tiny", "small", "medium", "large", "xlarge", "xxlarge" },
-	"scientific",
+	DIGIT_N_VALUES,
 	function(v)
-		return bint.to_sci(v.b.a)
+		return bint.to_sci(v)
 	end,
 	function(v)
-		return v.g.a:toScientific()
+		return v:toScientific()
 	end,
 	nil
 )
@@ -669,7 +926,7 @@ do
 	end
 
 	local function max_limb_decimal(limb_count)
-		local max_limb = 2 ^ 24 - 1
+		local max_limb = LIMB_BASE - 1
 		local limbs = table.create(limb_count, max_limb)
 		return bint.to_string(bint.from_limbs(limbs, 1))
 	end
