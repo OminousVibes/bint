@@ -14,8 +14,10 @@ return function(t)
 
 	-- Default crossover points (limbs), so size-based tests follow retunes.
 	local DEFAULTS = tuning.get_thresholds()
+	local MUL_SPLIT = DEFAULTS.mul_split_thr
 	local KARATSUBA = DEFAULTS.karatsuba_thr
 	local TOOM3 = DEFAULTS.toom3_thr
+	local MID_KARATSUBA = (KARATSUBA + TOOM3) // 2
 	local SQRT_KARATSUBA = DEFAULTS.sqrt_kar_thr
 	local BURNIKEL_OFF = DEFAULTS.burnikel_off
 
@@ -1400,7 +1402,7 @@ return function(t)
 
 			it("karatsuba: representative sizes, all four sign combos, match naive", function()
 				local signs = {{1,1},{1,-1},{-1,1},{-1,-1}}
-				for _, len in ipairs({KARATSUBA, 45, 53, 63, 75, 89, TOOM3 - 1}) do
+				for _, len in ipairs({KARATSUBA, KARATSUBA + 9, KARATSUBA + 17, KARATSUBA + 27, MID_KARATSUBA, TOOM3 - 1}) do
 					for si, sg in ipairs(signs) do
 						local a = make_big(len, si * 53 + len, sg[1])
 						local b = make_big(len, si * 59 + len + 3, sg[2])
@@ -1466,7 +1468,7 @@ return function(t)
 		--## Algebraic laws at scale
 		describe.tags(TAG_FULL, "algebraic laws at scale", function()
 			it("commutativity a*b = b*a at karatsuba, toom3, and mixed sizes", function()
-				for _, len in ipairs({KARATSUBA, 70, TOOM3, TOOM3 + 30}) do
+				for _, len in ipairs({KARATSUBA, MID_KARATSUBA, TOOM3, TOOM3 + 30}) do
 					for _, sign in ipairs({1, -1}) do
 						local a = make_big(len, len * 97 + 1, sign)
 						local b = make_big(len, len * 101 + 3, -sign)
@@ -1477,9 +1479,9 @@ return function(t)
 
 			it("associativity (a*b)*c = a*(b*c) at karatsuba size", function()
 				for i = 1, 8 do
-					local a = make_big(45 + i, i * 103 + 1, (i % 2 == 0) and -1 or 1)
-					local b = make_big(45 + i, i * 107 + 3, 1)
-					local c = make_big(45 + i, i * 109 + 7, (i % 3 == 0) and -1 or 1)
+					local a = make_big(KARATSUBA + i, i * 103 + 1, (i % 2 == 0) and -1 or 1)
+					local b = make_big(KARATSUBA + i, i * 107 + 3, 1)
+					local c = make_big(KARATSUBA + i, i * 109 + 7, (i % 3 == 0) and -1 or 1)
 					expect(S(core.mul(core.mul(a, b), c))).to.equal(S(core.mul(a, core.mul(b, c))))
 				end
 			end)
@@ -1768,7 +1770,7 @@ return function(t)
 		describe.tags(TAG_FAST, "identity and zero laws", function()
 			it("a * 0 = 0 and 0 * a = 0 for large a at each tier", function()
 				local zero = bint.zero()
-				for _, len in ipairs({44, 45, 90, 150}) do
+				for _, len in ipairs({KARATSUBA - 1, KARATSUBA, TOOM3 - 1, TOOM3}) do
 					local a = make_big(len, 999, (len % 2 == 0) and -1 or 1)
 					expect(S(core.mul(a, zero))).to.equal("0")
 					expect(S(core.mul(zero, a))).to.equal("0")
@@ -1778,7 +1780,7 @@ return function(t)
 			it("a * 1 = a and a * -1 = -a for large a at each tier", function()
 				local one = bint.one()
 				local neg_one = bint("-1")
-				for _, len in ipairs({44, 45, 90, 150}) do
+				for _, len in ipairs({KARATSUBA - 1, KARATSUBA, TOOM3 - 1, TOOM3}) do
 					local a = make_big(len, 1111, (len % 2 == 0) and -1 or 1)
 					expect(S(core.mul(a, one))).to.equal(S(a))
 					expect(S(core.mul(one, a))).to.equal(S(a))
@@ -1788,7 +1790,7 @@ return function(t)
 
 			it("a + 0 = a, a - 0 = a, a - a = 0 for large a", function()
 				local zero = bint.zero()
-				for _, len in ipairs({44, 90, 150}) do
+				for _, len in ipairs({40, 100, 150}) do
 					local a = make_big(len, 2222, (len % 2 == 0) and -1 or 1)
 					expect(S(core.add(a, zero))).to.equal(S(a))
 					expect(S(core.add(zero, a))).to.equal(S(a))
@@ -1818,7 +1820,7 @@ return function(t)
 			end)
 
 			it("a / a = 1 with remainder 0 for large a, all sign combos", function()
-				for _, len in ipairs({45, 90, 150}) do
+				for _, len in ipairs({40, 100, 150}) do
 					for _, sign in ipairs({1, -1}) do
 						local a = make_big(len, len * 251 + sign, sign)
 						local q, r = core.divmod(a, a)
@@ -2168,7 +2170,7 @@ return function(t)
 			--## Multiplication
 
 			it("mul_schoolbook matches naive_mul on both sides of the split threshold", function()
-				for _, len in ipairs({1, 10, 20, 43}) do
+				for _, len in ipairs({1, 10, 20, MUL_SPLIT - 1, MUL_SPLIT, MUL_SPLIT + 10}) do
 					for si, sg in ipairs(signs) do
 						local a = make_big(len, si * 31 + len, sg[1])
 						local b = make_big(len, si * 37 + len + 5, sg[2])
@@ -2178,7 +2180,7 @@ return function(t)
 			end)
 
 			it("mul_karatsuba matches naive_mul at all sizes including below the current Karatsuba threshold", function()
-				for _, len in ipairs({1, 10, KARATSUBA, KARATSUBA + 1, 89, TOOM3 - 1}) do
+				for _, len in ipairs({1, 10, KARATSUBA, KARATSUBA + 1, MID_KARATSUBA, TOOM3 - 1}) do
 					for si, sg in ipairs(signs) do
 						local a = make_big(len, si * 41 + len, sg[1])
 						local b = make_big(len, si * 43 + len + 3, sg[2])
@@ -2189,7 +2191,7 @@ return function(t)
 
 			it("mul_toom3 matches naive_mul at all sizes including below the current Toom-3 threshold and size 1", function()
 				-- Size 1 is a degenerate k=0 case; valid regression target.
-				for _, len in ipairs({1, KARATSUBA, 89, TOOM3 - 1, TOOM3, TOOM3 + 5}) do
+				for _, len in ipairs({1, KARATSUBA, MID_KARATSUBA, TOOM3 - 1, TOOM3, TOOM3 + 5}) do
 					for si, sg in ipairs(signs) do
 						local a = make_big(len, si * 47 + len, sg[1])
 						local b = make_big(len, si * 53 + len + 7, sg[2])
@@ -2200,7 +2202,7 @@ return function(t)
 
 			it("mul_karatsuba and mul_toom3 match core.mul at their in-range sizes", function()
 				-- Karatsuba range: both >= karatsuba threshold and both < toom3 threshold.
-				for _, len in ipairs({KARATSUBA + 1, 63, TOOM3 - 1}) do
+				for _, len in ipairs({KARATSUBA + 1, MID_KARATSUBA, TOOM3 - 1}) do
 					for si, sg in ipairs(signs) do
 						local a = make_big(len, si * 59 + len, sg[1])
 						local b = make_big(len, si * 61 + len + 1, sg[2])
@@ -2503,7 +2505,7 @@ return function(t)
 				local signs = {{1,1},{1,-1},{-1,1},{-1,-1}}
 
 				-- Threshold-heavy exact anchors against independent schoolbook oracle.
-				for _, len in ipairs({KARATSUBA - 1, KARATSUBA, KARATSUBA + 1, 89, TOOM3 - 1, TOOM3, TOOM3 + 1, 150}) do
+				for _, len in ipairs({KARATSUBA - 1, KARATSUBA, KARATSUBA + 1, MID_KARATSUBA, TOOM3 - 1, TOOM3, TOOM3 + 1, TOOM3 + 22}) do
 					for si, sg in ipairs(signs) do
 						local a = make_big(len, 401 + len * 3 + si, sg[1])
 						local b = make_big(len, 457 + len * 5 + si, sg[2])
@@ -2560,7 +2562,7 @@ return function(t)
 
 				for _, pr in ipairs({
 					{273, 232}, -- BZ-sized divisor with a small diff
-					{320, 233}, -- regression: BZ didn't unshift remainder by `shift` words (shift=1 for 233-limb divisor)
+					{320, 233}, -- regression: BZ pads this divisor, but didn't undo that shift on the remainder
 					{420, 280},
 					{540, 300},
 					{700, 360},
