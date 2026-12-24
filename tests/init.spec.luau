@@ -195,6 +195,10 @@ return function(t)
 		expect(canonical_limbs(actual)).to.equal(canonical_limbs(expected))
 	end
 
+	local function expect_bint_eq(a, b)
+		expect(core.eq(a, b)).to.equal(true)
+	end
+
 	-- Apply the default thresholds with some fields overridden.
 	local function override_thresholds(overrides)
 		local config = table.clone(DEFAULTS)
@@ -523,6 +527,19 @@ return function(t)
 					for e = 0, 8 do
 						local got = core.pow(bint.from_int(a), bint.from_int(e))
 						expect(S(got)).to.equal(N(a ^ e))
+					end
+				end
+			end)
+
+			it("pow should match repeated multiplication for multi-limb bases", function()
+				for _, len in ipairs({1, 3, 12}) do
+					for _, sign in ipairs({1, -1}) do
+						local base = make_big(len, len * 401 + 7, sign)
+						local expected = bint.one()
+						for e = 0, 20 do
+							expect_bint_eq(core.pow(base, bint.from_int(e)), expected)
+							expected = core.mul(expected, base)
+						end
 					end
 				end
 			end)
@@ -2430,10 +2447,6 @@ return function(t)
 
 			local function expect_exact_int(x, n)
 				expect(bint.to_number(x)).to.equal(n)
-			end
-
-			local function expect_bint_eq(a, b)
-				expect(core.eq(a, b)).to.equal(true)
 			end
 
 			it("core arithmetic, floor/trunc division, and sqrt are exactly correct on dense safe ranges", function()

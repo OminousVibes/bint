@@ -878,8 +878,8 @@ local function pow_by_int(limbs: {number}, exp: number): {number}
 		if exp % 2 == 1 then
 			result = mul_limbs(limbs, result)
 		end
-		limbs = mul_limbs(limbs, limbs)
 		exp = floor(exp / 2)
+		if exp > 0 then limbs = mul_limbs(limbs, limbs) end
 	end
 	return result
 end
@@ -892,8 +892,8 @@ local function pow_limbs(limbs: {number}, exp_limbs: {number}): {number}
 		if exp_limbs[1] % 2 == 1 then
 			result = mul_limbs(result, limbs)
 		end
-		limbs = mul_limbs(limbs, limbs)
 		div_by_int(exp_limbs, 2, true)
+		if #exp_limbs > 0 then limbs = mul_limbs(limbs, limbs) end
 	end
 	return result
 end
