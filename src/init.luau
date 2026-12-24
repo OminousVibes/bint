@@ -1862,13 +1862,13 @@ end
 --- Clone this Bint.
 --- @param self The source Bint.
 --- @return A new Bint equal to self.
-Bint.clone    = clone_bint
+Bint.clone = clone_bint
 --- Return the absolute value of this Bint.
 --- @see core.abs
-Bint.abs      = core.abs
+Bint.abs = core.abs
 --- Return the negation of this Bint.
 --- @see core.neg
-Bint.neg      = core.neg
+Bint.neg = core.neg
 --- Compare this Bint with another value.
 --- @param self Left operand.
 --- @param other Right operand (coerced from BintArg).
@@ -1969,34 +1969,34 @@ Bint.pow = function(self: Bint, other: BintArg): Bint
 end
 --- Compute integer square root of this Bint.
 --- @see core.sqrt
-Bint.sqrt			= core.sqrt
+Bint.sqrt = core.sqrt
 --- Shift this Bint left by bits.
 --- @see core.lshift
-Bint.lshift			= core.lshift
+Bint.lshift = core.lshift
 --- Shift this Bint right by bits (arithmetic, sign-preserving).
 --- @see core.rshift
-Bint.rshift			= core.rshift
+Bint.rshift = core.rshift
 --- Shift this Bint left by limbs.
 --- @see core.lshift_words
-Bint.lshift_words	= core.lshift_words
+Bint.lshift_words = core.lshift_words
 --- Shift this Bint right by limbs.
 --- @see core.rshift_words
-Bint.rshift_words	= core.rshift_words
+Bint.rshift_words = core.rshift_words
 --- Convert this Bint to a string.
 --- @see bint.to_string
-Bint.to_string		= bint.to_string
+Bint.to_string = bint.to_string
 --- Convert this Bint to a Lua number.
 --- @see bint.to_number
-Bint.to_number		= bint.to_number
+Bint.to_number = bint.to_number
 --- Convert this Bint to lossy scientific notation.
 --- @see bint.to_sci
-Bint.to_sci			= bint.to_sci
+Bint.to_sci = bint.to_sci
 --- Serialize this Bint to little-endian bytes.
 --- @see bint.to_le
-Bint.to_le			= bint.to_le
+Bint.to_le = bint.to_le
 --- Serialize this Bint to big-endian bytes.
 --- @see bint.to_be
-Bint.to_be			= bint.to_be
+Bint.to_be = bint.to_be
 
 --# TUNING
 
