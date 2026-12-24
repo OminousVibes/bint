@@ -5,6 +5,7 @@
 "github:lune-org/lune" = "0.11.2"
 "github:rojo-rbx/rojo" = "7.8.1"
 "github:JohnnyMorganz/luau-lsp" = "1.71.0"
+stylua = "2.7.0"
 
 [settings]
 # Put the versions pinned above ahead of other installs on PATH.
@@ -13,6 +14,14 @@ activate_aggressive = true
 [tasks.test]
 description = "Run the test suite (extra args are passed through, e.g. --tag fast)"
 run = "lune run libs/specs"
+
+[tasks.format]
+description = "Format Luau sources in place"
+run = "stylua ."
+
+[tasks."format:check"]
+description = "Check Luau formatting without writing"
+run = "stylua --check ."
 
 [tasks.lint]
 description = "Lint the TypeScript declarations and type-check Luau sources"
