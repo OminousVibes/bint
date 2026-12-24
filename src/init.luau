@@ -946,28 +946,31 @@ end
 -- which keeps chunk * BASE below 2^53. Bases 2, 4, 8 and 16 stop at exactly BASE,
 -- so each limb is one chunk and needs no conversion.
 local BASE_LETTERS = {}
-do
-	for i = 0,  9 do BASE_LETTERS[i] = tostring(i) end
-	for i = 0, 25 do BASE_LETTERS[10 + i] = schar(97 + i) end
-end
-
 local CHUNK_DIGITS: {number} = {}
 local CHUNK_VALUES: {number} = {}
 local BAD_DIGIT: {string} = {}
 -- string.format patterns for a whole chunk, for the bases that have one.
 local CHUNK_FORMATS: {[number]: string} = { [8] = "%08o", [10] = "%08d", [16] = "%06x" }
-for base = 2, 36 do
-	local digits, value = 1, base
-	while value ~= BASE and value * base <= RADIX_CHUNK do
-		digits += 1
-		value *= base
-	end
-	CHUNK_DIGITS[base] = digits
-	CHUNK_VALUES[base] = value
 
-	local last = BASE_LETTERS[base - 1]
-	BAD_DIGIT[base] = if base <= 10 then `[^0-{last}]` else `[^0-9a-{last}A-{last:upper()}]`
+-- In a function because Luau skips native code for top-level code only if it has no loops.
+local function fill_digit_tables()
+	for i = 0,  9 do BASE_LETTERS[i] = tostring(i) end
+	for i = 0, 25 do BASE_LETTERS[10 + i] = schar(97 + i) end
+
+	for base = 2, 36 do
+		local digits, value = 1, base
+		while value ~= BASE and value * base <= RADIX_CHUNK do
+			digits += 1
+			value *= base
+		end
+		CHUNK_DIGITS[base] = digits
+		CHUNK_VALUES[base] = value
+
+		local last = BASE_LETTERS[base - 1]
+		BAD_DIGIT[base] = if base <= 10 then `[^0-{last}]` else `[^0-9a-{last}A-{last:upper()}]`
+	end
 end
+fill_digit_tables()
 
 -- Unsigned digit string in base 2–36 to Bint.
 local function from_digits(str: string, base: number, negative: boolean): Bint
