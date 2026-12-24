@@ -86,13 +86,13 @@ Runtime control over algorithm dispatch crossover points. All changes take effec
 
 | Field | Default | Description |
 |---|---|---|
-| `mul_split_thr` | 33 | max limbs for exact-safe unsplit schoolbook (must be ≤ 33) |
+| `mul_split_thr` | 33 | min limbs to switch from unsplit to split schoolbook (must be ≤ 33) |
 | `karatsuba_thr` | 44 | min limbs to enter Karatsuba |
 | `toom3_thr` | 145 | min limbs to enter Toom-3 |
-| `sqrt_kar_thr` | — | min limbs to enter Karatsuba sqrt |
-| `burnikel_dispatch_thr` | 98 | min divisor limbs to enter Burnikel-Ziegler |
+| `sqrt_kar_thr` | 4 | min limbs to enter Karatsuba sqrt |
+| `burnikel_dispatch_thr` | 98 | divisor must have more limbs than this to enter Burnikel-Ziegler |
 | `burnikel_leaf_thr` | 98 | recursion leaf size for Burnikel-Ziegler |
-| `burnikel_off` | 59 | min numerator-denominator limb offset for Burnikel-Ziegler |
+| `burnikel_off` | 59 | numerator must exceed the divisor by more limbs than this to enter Burnikel-Ziegler |
 
 `Infinity` is accepted for `karatsuba_thr`, `toom3_thr`, `sqrt_kar_thr`, `burnikel_dispatch_thr`, and `burnikel_off` to disable that tier.
 
