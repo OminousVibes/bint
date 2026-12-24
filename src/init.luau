@@ -1666,11 +1666,13 @@ end
 --- @see bint.from_le
 function bint.to_le(a: Bint, trim: boolean?): string
 	local limbs = a.limbs
-	local parts: {string} = tcreate(#limbs, "") :: {string}
+	local n = #limbs
+	-- Each write also zeroes the byte after its limb, so leave room for the last one.
+	local buf = buffer.create(n * 3 + 1)
 	for i, limb in limbs do
-		parts[i] = schar(limb % 256, floor(limb / 256) % 256, floor(limb / 65536) % 256)
+		buffer.writeu32(buf, (i - 1) * 3, limb)
 	end
-	local result = tconcat(parts)
+	local result = buffer.readstring(buf, 0, n * 3)
 	if trim then
 		local i = #result
 		while i > 0 and sbyte(result, i) == 0 do
@@ -1693,13 +1695,12 @@ end
 
 -- Shared implementation for from_le/from_be (caller reverses if needed).
 local function from_le_bytes(s: string): Bint
-	local n = slen(s)
-	local limbs: {number} = {}
-	for i = 1, n, 3 do
-		local b0 = sbyte(s, i)     or 0
-		local b1 = sbyte(s, i + 1) or 0
-		local b2 = sbyte(s, i + 2) or 0
-		tinsert(limbs, b0 + b1 * 256 + b2 * 65536)
+	local n = ceil(slen(s) / 3)
+	local limbs: {number} = tcreate(n, 0)
+	-- Pad so that the last limb can be read as four bytes too.
+	local buf = buffer.fromstring(s .. "\0\0\0")
+	for i = 1, n do
+		limbs[i] = buffer.readu32(buf, (i - 1) * 3) % BASE
 	end
 	return from_raw(limbs, 1)
 end

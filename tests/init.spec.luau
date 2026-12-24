@@ -722,6 +722,22 @@ return function(t)
 				end
 			end)
 
+			it("from_le should read every length, including partial limbs and zero padding", function()
+				for len = 1, 10 do
+					local bytes, expected = {}, bint.zero()
+					for i = len, 1, -1 do
+						local byte = if i % 4 == 0 then 0 else 256 - i
+						bytes[i] = string.char(byte)
+						expected = expected * 256 + byte
+					end
+					local text = table.concat(bytes)
+					expect_bint_eq(bint.from_le(text), expected)
+					expect_bint_eq(bint.from_le(text .. "\0\0\0\0"), expected)
+					expect_bint_eq(bint.from_be(string.reverse(text)), expected)
+					expect(bint.to_le(expected, true)).to.equal((string.gsub(text, "%z+$", "")))
+				end
+			end)
+
 			it("trim should remove highest zero bytes in little-endian output", function()
 				local one = bint.one()
 				expect(string.len(bint.to_le(one, false))).to.equal(3)
