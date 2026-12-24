@@ -19,10 +19,6 @@ return function(t)
 		return bint.to_string(x)
 	end
 
-	local function _B(v)
-		return bint.new(v)
-	end
-
 	local function N(n)
 		if n == 0 then
 			return "0"
@@ -674,7 +670,7 @@ return function(t)
 			end)
 		end)
 
-			--## Tonumber and bit/word shifts
+		--## to_number and bit/word shifts
 		describe.tags(TAG_FULL, "to_number and shifts", function()
 			it("to_number should be exact up to 2^53 and return number type for bigger values", function()
 				expect(bint.to_number(bint("9007199254740991"))).to.equal(9007199254740991)
@@ -834,7 +830,7 @@ return function(t)
 		end)
 
 		--## Algorithm path coverage
-			-- Exercises basecase/Karatsuba/Toom-3 mul and Knuth/Burnikel-Ziegler div paths directly.
+		-- Exercises schoolbook/Karatsuba/Toom-3 mul and Knuth/Burnikel-Ziegler div paths directly.
 		describe.tags(TAG_FAST, "algorithm path coverage", function()
 			it("mul schoolbook unsplit path matches split path at the exact-safe boundary", function()
 				local function all_max_limbs(len)
@@ -855,7 +851,7 @@ return function(t)
 					expect(S(auto)).to.equal(S(split))
 				end
 
-					-- 33x33 exceeds the unsplit exactness proof bound; the auto basecase must use split.
+				-- 33x33 exceeds the unsplit exactness proof bound; the auto dispatcher must use split.
 				do
 					local a = all_max_limbs(33)
 					local b = all_max_limbs(33)
@@ -1382,7 +1378,7 @@ return function(t)
 					local sa = rand_decimal(90)
 					local sb = rand_decimal(90)
 					local sc = rand_decimal(90)
-					if sb == "0" or sb == "-0" then
+					if sb == "0" then
 						sb = "1"
 					end
 
@@ -1396,23 +1392,8 @@ return function(t)
 					expect(S(a * b)).to.equal(S(b * a))
 					expect(S(a * (b + c))).to.equal(S(a * b + a * c))
 
-					local qf, rf = core.divmod(a, b)
-					expect(S(qf * b + rf)).to.equal(S(a))
-
-					if b.signum == 1 then
-						expect(core.le(bint.zero(), rf)).to.equal(true)
-						expect(core.lt(rf, b)).to.equal(true)
-					else
-						expect(core.lt(b, rf)).to.equal(true)
-						expect(core.le(rf, bint.zero())).to.equal(true)
-					end
-
-					local qt, rt = core.tdivmod(a, b)
-					expect(S(qt * b + rt)).to.equal(S(a))
-					if rt.signum ~= 0 then
-						expect(rt.signum).to.equal(a.signum)
-					end
-					expect(core.lt(core.abs(rt), core.abs(b))).to.equal(true)
+					expect_floor_divmod_invariants(a, b)
+					expect_trunc_divmod_invariants(a, b)
 				end
 			end)
 
@@ -1623,7 +1604,7 @@ return function(t)
 		--## Division coverage: signed and large
 		-- Large inputs, all sign combos, floor and truncated semantics.
 		describe.tags(TAG_FULL, "division coverage: signed and large", function()
-			it("floor div: all 4 sign combos at toom3 sizes satisfy q*b+r=a and range", function()
+			it("floor div: all 4 sign combos at ~100-limb sizes satisfy q*b+r=a and range", function()
 				local signs = {{1,1},{1,-1},{-1,1},{-1,-1}}
 				for i, sg in ipairs(signs) do
 					for j = 1, 6 do
@@ -1636,7 +1617,7 @@ return function(t)
 				end
 			end)
 
-			it("trunc div: all 4 sign combos at toom3 sizes satisfy q*b+r=a and range", function()
+			it("trunc div: all 4 sign combos at ~100-limb sizes satisfy q*b+r=a and range", function()
 				local signs = {{1,1},{1,-1},{-1,1},{-1,-1}}
 				for i, sg in ipairs(signs) do
 					for j = 1, 6 do
@@ -2229,11 +2210,7 @@ return function(t)
 
 			--## Multiplication
 
-			it("mul_schoolbook matches naive_mul at sizes within the safe precision range", function()
-				-- mul_limbs_schoolbook accumulates n products of up to (2^24)^2 ≈ 2^48 each.
-				-- For the sum to stay below the 2^53 IEEE-754 integer-exact boundary, n must be
-				-- small. The current Karatsuba threshold is the dispatch ceiling; testing beyond it is not
-				-- meaningful because the algorithm is not designed for larger inputs.
+			it("mul_schoolbook matches naive_mul on both sides of the split threshold", function()
 				for _, len in ipairs({1, 10, 20, 43}) do
 					for si, sg in ipairs(signs) do
 						local a = make_big(len, si * 31 + len, sg[1])
@@ -2295,7 +2272,7 @@ return function(t)
 			it("mul_schoolbook: (BASE^n - 1)^2 precision regression for Comba-style accumulator", function()
 				-- (BASE^n - 1) is represented as n limbs all equal to BASE-1.
 				-- Its self-product hits the maximum column weight at the center column.
-				-- With the old single-accumulator code, at n=35 the center-column sum reaches
+				-- With a single (unsplit) accumulator, at n=35 the center-column sum would reach
 				-- 35*(BASE-1)^2 ~ 35*2^48 > 2^53, losing exact integer precision.
 				-- Tested via algorithms.mul_schoolbook (direct) and via the full dispatch chain.
 				for _, n in ipairs({1, 10, 35}) do
@@ -2307,7 +2284,7 @@ return function(t)
 
 			it("mul: (BASE^n - 1)^2 precision regression across Karatsuba and Toom-3 dispatch", function()
 				-- Same worst-case all-(BASE-1) pattern exercised through the full dispatch chain.
-				-- Karatsuba and Toom-3 recurse into mul_limbs_basecase, so the fix must propagate.
+				-- Karatsuba and Toom-3 recurse into schoolbook, so its precision matters here too.
 				for _, n in ipairs({35, 70, 100, 140}) do
 					local limbs = table.create(n, BASE - 1)
 					local a = bint.from_limbs(limbs, 1)
@@ -2634,7 +2611,7 @@ return function(t)
 				local signs = {{1,1},{1,-1},{-1,1},{-1,-1}}
 
 				for _, pr in ipairs({
-					{273, 232}, -- BZ-sized divisor with diff > 40
+					{273, 232}, -- BZ-sized divisor with a small diff
 					{320, 233}, -- regression: BZ didn't unshift remainder by `shift` words (shift=1 for 233-limb divisor)
 					{420, 280},
 					{540, 300},
@@ -2662,7 +2639,7 @@ return function(t)
 			it("BZ deep recursion: strip trailing zero from quotient (non-canonical Q regression)", function()
 				-- Regression for non-canonical quotient arrays reaching mul_limbs via BZ internals.
 				-- Two paths produce trailing-zero quotients:
-				--   (a) div_knuths pre-allocates quotient with tcreate(m+1, 0) and doesn't strip;
+				--   (a) div_limbs_knuth pre-allocates quotient with tcreate(m+1, 0) and doesn't strip;
 				--       when div_bz_2n1n falls back to Knuth because the recursive divisor is odd or too small,
 				--       the unstripped quotient returns directly to div_bz_3n2n.
 				--   (b) div_bz_2n1n builds Q = lshift(q1,k)+q2; if q1 from the correction loop
@@ -2686,7 +2663,7 @@ return function(t)
 				end
 
 				-- Case 2: BZ with Knuth fallback producing unstripped quotient.
-				-- Exercises path (a): div_bz_2n1n falls to div_knuths (odd or small b1),
+				-- Exercises path (a): div_bz_2n1n falls to div_limbs_knuth (odd or small b1),
 				-- returning a non-canonical q to div_bz_3n2n → mul_limbs(q, b2).
 				-- Divisor sized so the recursive b1 = upper(B, k) has odd length or falls back to Knuth.
 				for _, pr in ipairs({{500, 233}, {600, 279}, {750, 351}}) do
