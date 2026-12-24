@@ -126,6 +126,8 @@ Supported metamethods:
 
 ## Running tests
 
+Tool versions are pinned in `mise.toml`. Install them with [mise](https://mise.jdx.dev) by running `mise install`.
+
 ```bash
 lune run libs/specs                       # full suite (all tags)
 lune run libs/specs --tag fast            # quick local validation

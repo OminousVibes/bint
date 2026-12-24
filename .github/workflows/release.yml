@@ -30,8 +30,10 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
-      - name: Set up Rokit
-        uses: CompeyDev/setup-rokit@v0.1.2
+      - name: Set up mise
+        uses: jdx/mise-action@v5
+        with:
+          cache: false
 
       - name: Verify Lune
         run: lune --version
@@ -97,8 +99,10 @@ jobs:
       - name: Build Luau source zip
         run: zip -r "dist/bint-${{ steps.meta.outputs.version }}.zip" src/ README.md LICENSE CHANGELOG.md -x "*.d.ts"
 
-      - name: Set up Rokit
-        uses: CompeyDev/setup-rokit@v0.1.2
+      - name: Set up mise
+        uses: jdx/mise-action@v5
+        with:
+          cache: false
 
       - name: Build RBXM
         run: rojo build -o "dist/bint-${{ steps.meta.outputs.version }}.rbxm"

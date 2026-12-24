@@ -24,8 +24,10 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
-      - name: Set up Rokit
-        uses: CompeyDev/setup-rokit@v0.1.2
+      - name: Set up mise
+        uses: jdx/mise-action@v5
+        with:
+          cache: false
 
       - name: Verify Lune
         run: lune --version
