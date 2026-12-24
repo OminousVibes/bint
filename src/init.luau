@@ -935,7 +935,6 @@ function bint.from_int(n: number): Bint
 	if n ~= floor(n) or n ~= n or mabs(n) == math.huge then
 		error("bint.from_int: expected an integer, got " .. tostring(n), 2)
 	end
-	if n == -1 then return setmetatable({ limbs = {1}, signum = -1 }, Bint) :: Bint end
 
 	local sign = msign(n)
 	n = mabs(n)
@@ -1241,9 +1240,6 @@ local function add_signed_mut(a: Bint, bl: {number}, bs: number): Bint
 	end
 	if cmp > 0 then
 		sub_limbs_mut(a.limbs, bl)
-		if #a.limbs == 0 then
-			a.signum = 0
-		end
 		return a
 	end
 
@@ -1299,7 +1295,7 @@ function core.mul(a: Bint, b: Bint): Bint
 	local bl = b.limbs
 	local res: {number}
 	if #bl == 1 then
-		res = mul_by_int(a.limbs, bl[1]); strip_zeros(res)
+		res = mul_by_int(a.limbs, bl[1])
 	else
 		res = mul_limbs(a.limbs, bl)
 	end
@@ -1453,7 +1449,7 @@ function core.pow(a: Bint, b: Bint): Bint
 	end
 	if as == 0 then return make_zero() end
 
-	local odd_exp = #bl > 0 and bl[1] % 2 == 1
+	local odd_exp = bl[1] % 2 == 1
 
 	-- base = ±1 fast path
 	if #a.limbs == 1 and a.limbs[1] == 1 then
@@ -1598,7 +1594,7 @@ end
 --- @return A new Bint.
 function core.rshift_words(a: Bint, n: number): Bint
 	if a.signum == 0 or n >= #a.limbs then return make_zero() end
-	return from_raw(tmove(a.limbs, n + 1, #a.limbs, 1, {}), a.signum)
+	return from_raw(get_upper(a.limbs, n), a.signum)
 end
 
 --# BASE CONVERSION
@@ -1655,7 +1651,6 @@ function bint.to_string(a: Bint, base: number?): string
 			local d = #rem > 0 and rem[1] or 0
 			tinsert(digits, 1, BASE_LETTERS[d])
 		end
-		if #digits == 0 then digits = {"0"} end
 		return prefix .. tconcat(digits)
 	end
 end
@@ -1706,9 +1701,7 @@ local function from_le_bytes(s: string): Bint
 		local b2 = sbyte(s, i + 2) or 0
 		tinsert(limbs, b0 + b1 * 256 + b2 * 65536)
 	end
-	strip_zeros(limbs)
-	local sign = #limbs > 0 and 1 or 0
-	return setmetatable({ limbs = limbs, signum = sign }, Bint) :: Bint
+	return from_raw(limbs, 1)
 end
 
 --- Create a new Bint from a little-endian byte string.
@@ -1770,7 +1763,7 @@ function bint.to_sci(a: Bint): (number, number)
 	local approx = limbs[n]
 	if n >= 2 then approx = approx * BASE + limbs[n - 1] end
 	if n >= 3 then approx = approx * BASE + limbs[n - 2] end
-	local log10_val = log10(approx) + (n - math.min(n, 3)) * RADIX_LEN_K
+	local log10_val = log10(approx) + (n - mmin(n, 3)) * RADIX_LEN_K
 	local exp = floor(log10_val)
 	local coeff = 10 ^ (log10_val - exp)
 	return a.signum * coeff, exp
